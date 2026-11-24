@@ -83,16 +83,17 @@ def render_practice(system: dict, case: dict | None = None) -> str:
         lines.append("")
 
         for chk in stage.get("checks") or []:
-            required = "必检" if chk.get("required") else "选检"
-            lines.append(f"### {chk['label']}　`{required}`")
+            is_required = bool(chk.get("required"))
+            required_label = "必检" if is_required else "选检"
+            lines.append(f"### {chk['label']}　`{required_label}`")
             lines.append("")
             lines.append(f"**设问**：本案中，「{chk['label']}」是否成立？"
                          "请列出你的判断、依据与理由。")
             lines.append("")
             n = len(chk.get("elements") or [])
-            if required and n:
+            if is_required and n:
                 lines.append(f"- 本环节含 {n} 个要件要素，请自行穷尽后与完整大纲核对。")
-            elif required:
+            elif is_required:
                 lines.append("- 本环节的要件要素请自行检索法条后列出。")
             else:
                 lines.append("- 选检环节：结合案情判断是否需要展开。")

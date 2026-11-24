@@ -254,3 +254,52 @@ def test_administrative_legality_mirrors_article_70():
     text = render_outline(system)
     assert "第 70 条" in text
     assert "正当程序" in text
+
+
+def test_practice_optional_check_does_not_leak_required_hint():
+    """选检环节即使配置了 elements，练习卷也应提示为选检而非必检要素数量。"""
+    fake_system = {
+        "system": "fake",
+        "label": "测试体系",
+        "stages": [
+            {
+                "id": "s1",
+                "order": 1,
+                "label": "第一阶层",
+                "checks": [
+                    {
+                        "id": "opt1",
+                        "label": "选检测试项",
+                        "required": False,
+                        "elements": ["要素A", "要素B"],
+                    }
+                ],
+            }
+        ],
+    }
+    text = render_practice(fake_system)
+    assert "选检环节：结合案情判断是否需要展开。" in text
+    assert "本环节含 2 个要件要素" not in text
+
+
+def test_check_report_detects_order_issue_and_stop_exemption():
+    """阶层倒置应触发预警；前阶明确阻断时后续阶层应豁免为已阻断。"""
+    system = load_system("three-tier")
+    # 1. 阶层倒置：有责性写在违法性前面
+    reversed_report = (
+        "## 构成要件该当性\n### 客观要件\n满足。\n### 主观要件\n故意。\n"
+        "## 有责性\n### 责任能力\n具有。\n"
+        "## 违法性\n### 违法阻却事由\n无。\n"
+    )
+    res_rev = check_report(system, reversed_report)
+    assert res_rev["order_issues"], "应当检测出有责性早于违法性的阶层倒置"
+
+    # 2. 违法性阻却后合法截断
+    stopped_report = (
+        "## 构成要件该当性\n### 客观要件\n造成伤害。\n### 主观要件\n故意。\n"
+        "## 违法性\n### 违法阻却事由\n正当防卫成立，不构成犯罪，无需进入下一阶层。\n"
+    )
+    res_stop = check_report(system, stopped_report)
+    assert res_stop["stopped_at"] is not None
+    assert res_stop["missing"] == []
+    assert res_stop["complete"] is True
