@@ -1,13 +1,11 @@
 # gutachten-cn
 
 [![tests](https://github.com/liujunchao-nju/gutachten-cn/actions/workflows/tests.yml/badge.svg)](https://github.com/liujunchao-nju/gutachten-cn/actions/workflows/tests.yml)
-[![version](https://img.shields.io/badge/version-v0.3.0-blue.svg)](https://github.com/liujunchao-nju/gutachten-cn/releases)
+[![version](https://img.shields.io/badge/version-v0.4.0-blue.svg)](https://github.com/liujunchao-nju/gutachten-cn/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![agent skill](https://img.shields.io/badge/agent-skill-8b0000.svg)](SKILL.md)
 
-[![Star History Chart](https://api.star-history.com/svg?repos=liujunchao-nju/gutachten-cn&type=Date)](https://star-history.com/#liujunchao-nju/gutachten-cn&Date)
-
-把「鉴定式案例分析」的方法论编码成可加载、可渲染、可校验的开源工具。覆盖刑法阶层检验、具体罪名程式、民法请求权基础各论与行政行为合法性审查四条线，共 17 套检视体系。既是一个 Python 包，也是一个可安装的 agent skill。
+把「鉴定式案例分析」的方法论编码成可加载、可渲染、可校验的开源工具。覆盖刑法阶层检验、7 大具体罪名程式、民法请求权基础各论与行政行为合法性审查四条线，共 20 套检视体系。集 Python 包、Agent Skill 与零依赖 MCP Server 于一体。
 
 ## 为什么做这个
 
@@ -47,12 +45,29 @@ python -m gutachten_cn outline --system three-tier --format html --out outline.h
 # 生成练习卷：只给设问与要素数量，不给要素内容
 python -m gutachten_cn practice --system three-tier --case examples/case_input.json
 
-# 校验一份报告是否遗漏必检环节（text / json / md 三种输出）
+# 校验一份报告是否遗漏必检环节（支持 .md 与 .docx，text / json / md / html 四种输出）
 python -m gutachten_cn check --system three-tier --file examples/criminal_sample.md
+python -m gutachten_cn check --system three-tier --file 报告.docx --format html --out check-report.html
 python -m gutachten_cn check --system three-tier --file 报告.md --format md --out check-report.md
+
+# 启动零依赖 MCP Server（供 Claude Desktop / Cursor / Codex 直接加载检视体系并自检）
+python -m gutachten_cn mcp
 ```
 
-`check` 的匹配分三级证据：**标题命中**（环节名或其别称出现在 Markdown 标题中，最强证据）、**正文命中**（出现在正文行，排除表格行）、**缺失**。同义表述（如「违法阻却事由」与「正当化事由」）收入各程式 YAML 的 `aliases` 字段，新增同义词不用改代码。它只做提醒，不判分，也不要求用词一致。
+`check` 覆盖五项结构校验能力：**三级证据命中**（标题 / 正文 / 缺失，自动还原 Word `Heading 1-6` 样式并过滤表格行）、**阶层顺序倒置预警**（如先写有责性再写构成要件）、**递进阻断豁免**（前阶明确声明不成立后自动将后续环节标记为「已阻断」而非误报缺失）、**论证深度比例分析**（统计各命中环节字数分布，落实「肥瘦相间」比例原则）与**引用法条自动抽取**。同义表述收入各程式 YAML 的 `aliases` 字段，新增同义词不用改代码。
+
+### MCP Server 接入（Claude Desktop / Cursor / Windsurf / Codex）
+
+```json
+{
+  "mcpServers": {
+    "gutachten-cn": {
+      "command": "gutachten-cn",
+      "args": ["mcp"]
+    }
+  }
+}
+```
 
 Python API：
 
@@ -66,7 +81,7 @@ print(render_practice(system))                     # 练习卷
 print(check_report(system, open("报告.md", encoding="utf-8").read())["missing"])
 ```
 
-## 支持的检视体系（17 套）
+## 支持的检视体系（20 套）
 
 ### 刑法
 
@@ -81,6 +96,9 @@ print(check_report(system, open("报告.md", encoding="utf-8").read())["missing"
 | `offense-fraud` | | 诈骗罪检视程式：欺骗 → 认识错误 → 处分 → 取得的因果链 |
 | `offense-homicide` | | 故意杀人罪检视程式：生命法益、故意内容界分、未完成形态 |
 | `offense-misappropriation` | | 侵占罪检视程式：已然占有、拒不退还、与盗窃的界分 |
+| `offense-robbery` | | 抢劫罪检视程式：压制反抗手段、八种法定加重情节、第 269 条转化型抢劫 |
+| `offense-assault` | | 故意伤害罪检视程式：轻伤/重伤/致死结果加重犯、防卫阻却与杀人故意界分 |
+| `offense-embezzlement` | | 职务侵占罪检视程式：利用职务便利实质认定、三档数额与盗窃/贪污/挪用界分 |
 
 ### 民法
 
@@ -179,7 +197,7 @@ print(check_report(system, open("报告.md", encoding="utf-8").read())["missing"
 - 行政行为合法性审查：《行政诉讼法》第 70 条列举的撤销情形。
 - 涵摄方法：总起句（设问）→ 定义 → 归入 → 结论。
 
-测试共 59 项，其中六项以本仓库收录的公开案例范文作回归基准（每篇范文须覆盖对应体系的全部必检环节）；每次 push 与 PR 会由 [GitHub Actions](https://github.com/liujunchao-nju/gutachten-cn/actions/workflows/tests.yml) 在 Python 3.9 / 3.11 / 3.13 上自动复跑。
+测试共 70 项（启用进程内 mtime 缓存，全套测试运行低于 1 秒），其中六项以本仓库收录的公开案例范文作回归基准（每篇范文须覆盖对应体系的全部必检环节）；每次 push 与 PR 会由 [GitHub Actions](https://github.com/liujunchao-nju/gutachten-cn/actions/workflows/tests.yml) 在 Python 3.9 / 3.11 / 3.13 上自动复跑。
 
 ## 范文
 
@@ -214,7 +232,7 @@ print(check_report(system, open("报告.md", encoding="utf-8").read())["missing"
 ## 已知限制
 
 1. `check` 采用标题与正文的文本匹配，未收录的同义表述仍会报缺失（已收入常用别称于 `aliases`，并排除表格行与「只在表格里提一句」的误判；后续可引入词向量相似度兜底）。
-2. 具体罪名程式目前覆盖盗窃、诈骗、故意杀人、侵占四罪，其余罪名可按同样的 YAML 契约扩充（见 [CONTRIBUTING.md](CONTRIBUTING.md)）。
+2. 具体罪名程式目前覆盖盗窃、诈骗、故意杀人、侵占、抢劫、故意伤害、职务侵占七罪，其余罪名可按同样的 YAML 契约扩充（见 [CONTRIBUTING.md](CONTRIBUTING.md)）。
 3. 本工具不做法条时效性核验，引用条文前请自行核对现行有效版本。
 4. 检视程式的学派立场（三阶层采行为无价值二元论）写在各体系 `source` 字段说明中，未做成可切换项。同一份报告内不应混用不同立场。
 
@@ -224,7 +242,7 @@ print(check_report(system, open("报告.md", encoding="utf-8").read())["missing"
 
 ## 免责声明
 
-本项目是学习方法论与工具实践的产物，不构成法律意见，也不保证输出符合任何课程或考试的具体要求。法条与案例请自行核对。
+详见根目录 [DISCLAIMER.md](DISCLAIMER.md)。本项目是学习方法论与工具实践的产物，不构成法律意见，也不保证输出符合任何课程或考试的具体要求。法条与案例请自行核对。
 
 ## 作者
 
@@ -238,7 +256,7 @@ print(check_report(system, open("报告.md", encoding="utf-8").read())["missing"
 
 ## English
 
-`gutachten-cn` turns the German-style *Gutachten* method (structured case analysis) into loadable, renderable, checkable tooling for Chinese law. Seventeen examination schemas cover the three-tier / two-tier / four-element criminal frameworks, four specific offenses (theft, fraud, homicide, misappropriation), the seven-step claim-basis search plus per-doctrine civil procedures, and administrative legality review. Schemas live in YAML, so adding a school of thought is a file, not a refactor. It ships as both a Python package and an installable agent skill, renders outlines in Markdown or self-contained HTML, offers a Socratic practice mode, and checks reports for missing required steps with a three-tier evidence model (heading / body / missing). Six sample analyses built on published judgments and SPC guiding cases serve as regression anchors.
+`gutachten-cn` turns the German-style *Gutachten* method (structured case analysis) into loadable, renderable, checkable tooling for Chinese law. Twenty examination schemas cover the three-tier / two-tier / four-element criminal frameworks, seven specific offenses (theft, fraud, homicide, misappropriation, robbery, assault, embezzlement), the seven-step claim-basis search plus per-doctrine civil procedures, and administrative legality review. Schemas live in YAML, so adding a school of thought is a file, not a refactor. It ships as a Python package, an installable agent skill, and a zero-dependency MCP server, supporting `.md` and `.docx` report checking with three-tier evidence, stage-order & stop-declaration verification, proportionality depth profiling, and self-contained HTML reports. Six sample analyses built on published judgments and SPC guiding cases serve as regression anchors.
 
 ## 许可
 

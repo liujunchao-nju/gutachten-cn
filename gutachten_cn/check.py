@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import html
 import re
 
 from .schemas import ordered_stages
@@ -198,6 +199,39 @@ def check_report(system: dict, text: str) -> dict:
                 f"「{label_b}」（第 {line_b} 行）出现在前置阶层「{label_a}」（第 {line_a} 行）之前，疑似阶层顺序倒置"
             )
 
+    # 3. 论证深度比例分析（统计各命中环节至下一标题间的正文字符数，落实比例原则）
+    heading_lines = [ln for ln, _ in headings]
+    depth_profile: list[dict] = []
+    depth_warnings: list[str] = []
+    for d in details:
+        if d["status"] not in (STATUS_HEADING, STATUS_BODY) or not d.get("line"):
+            continue
+        start_ln = d["line"]
+        next_h = next((hl for hl in heading_lines if hl > start_ln), len(raw_lines) + 1)
+        seg_lines = [
+            ln_txt.strip()
+            for ln_txt in raw_lines[start_ln : next_h - 1]
+            if ln_txt.strip() and not ln_txt.lstrip().startswith("|")
+        ]
+        # 若本身是正文命中且紧邻无独立标题段，则计入该行本身
+        if d["status"] == STATUS_BODY and start_ln - 1 < len(raw_lines):
+            seg_lines.insert(0, raw_lines[start_ln - 1].strip())
+        char_count = sum(len(re.sub(r"\s+", "", s)) for s in seg_lines)
+        tier = "核心详论" if char_count >= 240 else ("标准涵摄" if char_count >= 60 else "简略带过")
+        depth_profile.append(
+            {
+                "stage": d["stage"],
+                "check": d["check"],
+                "status": d["status"],
+                "chars": char_count,
+                "tier": tier,
+            }
+        )
+        if d["status"] == STATUS_BODY and char_count < 30:
+            depth_warnings.append(
+                f"「{d['stage']} / {d['check']}」仅在正文提及且篇幅极短（约 {char_count} 字），请复核是否需要补足涵摄论证"
+            )
+
     found = [
         f"{d['stage']} / {d['check']}"
         for d in details
@@ -222,6 +256,8 @@ def check_report(system: dict, text: str) -> dict:
         "order_issues": order_issues,
         "stopped_at": stopped_at,
         "cited_laws": _extract_cited_laws(text),
+        "depth_profile": depth_profile,
+        "depth_warnings": depth_warnings,
     }
 
 
@@ -260,28 +296,157 @@ def format_result_md(result: dict) -> str:
     """Markdown 报告，便于留档或贴进 issue。"""
     n_head = sum(1 for d in result["details"] if d["status"] == STATUS_HEADING)
     n_body = sum(1 for d in result["details"] if d["status"] == STATUS_BODY)
+    n_stop = sum(1 for d in result["details"] if d["status"] == STATUS_STOPPED)
     lines = [
         f"# 检视校验报告：{result['label']}",
         "",
         f"- 体系：`{result['system']}`",
         f"- 必检环节：{result['total_required']} 项"
-        f"（标题命中 {n_head} / 正文命中 {n_body} / 缺失 {len(result['missing'])}）",
+        f"（标题命中 {n_head} / 正文命中 {n_body} / 已阻断 {n_stop} / 缺失 {len(result['missing'])}）",
         f"- 覆盖率：{result['coverage']}%",
+    ]
+    if result.get("stopped_at"):
+        lines.append(f"- 递进阻断：{result['stopped_at']}")
+    lines.extend([
         "",
         "| 阶层 | 必检环节 | 结果 | 命中方式 |",
         "|---|---|---|---|",
-    ]
+    ])
     for d in result["details"]:
         via = d["matched_via"] or "-"
         lines.append(f"| {d['stage']} | {d['check']} | {d['status']} | {via} |")
     lines.append("")
+    if result.get("order_issues"):
+        lines.append("**阶层顺序预警**：")
+        lines.append("")
+        for issue in result["order_issues"]:
+            lines.append(f"- {issue}")
+        lines.append("")
+    if result.get("depth_warnings"):
+        lines.append("**论证深度提醒（比例原则）**：")
+        lines.append("")
+        for warn in result["depth_warnings"]:
+            lines.append(f"- {warn}")
+        lines.append("")
     if result["missing"]:
         lines.append("**缺失环节**：")
         lines.append("")
         for item in result["missing"]:
             lines.append(f"- {item}")
     else:
-        lines.append("全部必检环节已覆盖。")
+        lines.append("全部有效必检环节已覆盖。")
+    if result.get("cited_laws"):
+        lines.append("")
+        lines.append("**报告引用法条清单（请复核现行有效性）**：")
+        lines.append("")
+        lines.append("、".join(result["cited_laws"]))
     lines.append("")
     lines.append("> 本报告仅作提醒，不判分；缺失可能是遗漏，也可能是换用了未收录的同义表述。")
     return "\n".join(lines)
+
+
+def format_result_html(result: dict) -> str:
+    """生成零外部依赖的离线交互式 HTML 检视校验报告。"""
+    n_head = sum(1 for d in result["details"] if d["status"] == STATUS_HEADING)
+    n_body = sum(1 for d in result["details"] if d["status"] == STATUS_BODY)
+    n_stop = sum(1 for d in result["details"] if d["status"] == STATUS_STOPPED)
+    cls_map = {
+        STATUS_HEADING: "ok",
+        STATUS_BODY: "warn",
+        STATUS_STOPPED: "stop",
+        STATUS_MISSING: "miss",
+    }
+    depth_by_key = {(p["stage"], p["check"]): p for p in (result.get("depth_profile") or [])}
+    max_chars = max((p["chars"] for p in (result.get("depth_profile") or [])), default=1) or 1
+
+    rows = []
+    for d in result["details"]:
+        cls = cls_map.get(d["status"], "miss")
+        dp = depth_by_key.get((d["stage"], d["check"]))
+        if dp:
+            pct = min(100, int(dp["chars"] / max_chars * 100))
+            depth_cell = (
+                f'<div class="bar-wrap"><div class="bar" style="width:{pct}%"></div></div>'
+                f'<span class="muted">{dp["chars"]} 字 · {html.escape(dp["tier"])}</span>'
+            )
+        else:
+            depth_cell = '<span class="muted">-</span>'
+        rows.append(
+            f"<tr><td>{html.escape(d['stage'])}</td><td>{html.escape(d['check'])}</td>"
+            f'<td><span class="badge b-{cls}">{html.escape(d["status"])}</span></td>'
+            f"<td>{html.escape(str(d.get('matched_via') or '-'))}</td>"
+            f"<td>{depth_cell}</td></tr>"
+        )
+
+    alerts = []
+    if result.get("stopped_at"):
+        alerts.append(f'<div class="alert stop">递进阻断生效：{html.escape(result["stopped_at"])}</div>')
+    for issue in result.get("order_issues") or []:
+        alerts.append(f'<div class="alert miss">阶层倒置预警：{html.escape(issue)}</div>')
+    for warn in result.get("depth_warnings") or []:
+        alerts.append(f'<div class="alert warn">论证深度提醒：{html.escape(warn)}</div>')
+
+    laws_html = (
+        "".join(f'<span class="law-tag">{html.escape(law)}</span>' for law in result.get("cited_laws") or [])
+        or '<span class="muted">未检出《法律》第X条格式引用</span>'
+    )
+
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>鉴定式校验报告：{html.escape(result['label'])}</title>
+<style>
+body {{ margin:0; padding:28px 16px; background:#f8fafc; color:#0f172a;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; line-height:1.6; }}
+.wrap {{ max-width:980px; margin:0 auto; }}
+.kpis {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:12px; margin:16px 0 20px; }}
+.kpi {{ background:#fff; border:1px solid #e2e8f0; border-radius:10px; padding:14px; }}
+.kpi .v {{ font-size:24px; font-weight:700; }}
+.kpi .k {{ font-size:12px; color:#64748b; }}
+.alert {{ padding:10px 14px; border-radius:8px; margin-bottom:10px; font-size:14px; }}
+.alert.miss {{ background:#fee2e2; color:#991b1b; }}
+.alert.warn {{ background:#fef3c7; color:#92400e; }}
+.alert.stop {{ background:#e0e7ff; color:#3730a3; }}
+.card {{ background:#fff; border:1px solid #e2e8f0; border-radius:10px; padding:16px; margin-bottom:16px; overflow-x:auto; }}
+table {{ width:100%; border-collapse:collapse; font-size:14px; }}
+th, td {{ text-align:left; padding:10px 8px; border-bottom:1px solid #e2e8f0; vertical-align:middle; }}
+th {{ color:#475569; font-weight:600; }}
+.badge {{ padding:2px 10px; border-radius:999px; font-size:12px; font-weight:600; }}
+.b-ok {{ background:#dcfce7; color:#166534; }}
+.b-warn {{ background:#fef3c7; color:#92400e; }}
+.b-stop {{ background:#e0e7ff; color:#3730a3; }}
+.b-miss {{ background:#fee2e2; color:#991b1b; }}
+.bar-wrap {{ width:110px; height:8px; background:#e2e8f0; border-radius:4px; overflow:hidden; display:inline-block; vertical-align:middle; margin-right:8px; }}
+.bar {{ height:100%; background:#2563eb; }}
+.muted {{ color:#64748b; font-size:12px; }}
+.law-tag {{ display:inline-block; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:6px; padding:2px 8px; margin:4px 6px 0 0; font-size:13px; }}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>鉴定式检视校验报告：{html.escape(result['label'])}</h1>
+  <p class="muted">体系标识：{html.escape(result['system'])} · 离线自包含报告</p>
+  <div class="kpis">
+    <div class="kpi"><div class="v">{result['coverage']}%</div><div class="k">有效覆盖率</div></div>
+    <div class="kpi"><div class="v" style="color:#166534">{n_head}</div><div class="k">标题命中</div></div>
+    <div class="kpi"><div class="v" style="color:#92400e">{n_body}</div><div class="k">正文命中</div></div>
+    <div class="kpi"><div class="v" style="color:#3730a3">{n_stop}</div><div class="k">递进阻断</div></div>
+    <div class="kpi"><div class="v" style="color:#991b1b">{len(result['missing'])}</div><div class="k">缺失环节</div></div>
+  </div>
+  {"".join(alerts)}
+  <div class="card">
+    <table>
+      <thead><tr><th>阶层</th><th>必检环节</th><th>状态</th><th>命中方式</th><th>论证篇幅分布</th></tr></thead>
+      <tbody>{"".join(rows)}</tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h3>报告引用法条清单（请复核现行有效版本）</h3>
+    <div>{laws_html}</div>
+  </div>
+</div>
+</body>
+</html>
+"""

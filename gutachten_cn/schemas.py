@@ -10,6 +10,9 @@ import pathlib
 
 import yaml
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_SCHEMA_CACHE: dict[tuple[str, int], dict] = {}
+
 SCHEMAS_DIR = pathlib.Path(__file__).parent / "schemas"
 
 REQUIRED_KEYS = ("system", "label", "stages")
@@ -20,10 +23,17 @@ class SchemaError(ValueError):
 
 
 def _read(path: pathlib.Path) -> dict:
-    with path.open(encoding="utf-8") as fh:
-        doc = yaml.safe_load(fh)
+    resolved = path.resolve()
+    mtime = resolved.stat().st_mtime_ns
+    key = (str(resolved), mtime)
+    cached = _SCHEMA_CACHE.get(key)
+    if cached is not None:
+        return cached
+    with resolved.open(encoding="utf-8") as fh:
+        doc = yaml.load(fh, Loader=_YAML_LOADER)
     if not isinstance(doc, dict):
         raise SchemaError(f"{path.name} 内容必须是映射")
+    _SCHEMA_CACHE[key] = doc
     return doc
 
 

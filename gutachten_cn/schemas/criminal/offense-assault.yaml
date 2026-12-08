@@ -1,0 +1,98 @@
+system: offense-assault
+label: 故意伤害罪检视程式
+domain: criminal
+default: false
+version: 1
+
+description: >
+  针对故意伤害罪（《刑法》第 234 条）的专门检视程式。重点检视伤害行为与轻伤/重伤/致死结果的因果关系、
+  主观伤害故意与故意杀人的界分、结果加重犯（故意伤害致人死亡）的过失要件，以及正当防卫与被害人承诺的阻却检验。
+
+source: |
+  《中华人民共和国刑法》第 234 条（故意伤害罪）、第 17 条第 2 款（十四至十六周岁对故意伤害致人重伤或者死亡负刑事责任）、第 20 条（正当防卫）。
+  最高人民法院、最高人民检察院、公安部、国家安全部、司法部《人体损伤程度鉴定标准》。
+
+subsumption:
+  label: 涵摄四步法
+  steps:
+    - 总起句（设问）：就待检验的构成要件要素提出明确命题
+    - 定义：阐明该要素的法律定义与判断标准
+    - 归入（涵摄）：将本案事实逐项与定义比对
+    - 结论：明确该要素成立或不成立，并交代不成立的后果
+
+stages:
+  - id: tatbestand
+    label: 构成要件该当性
+    order: 1
+    nature: 积极检验
+    checks:
+      - id: objective_elements
+        label: 客观构成要件
+        required: true
+        aliases: [客观要件, 伤害结果]
+        elements:
+          - 行为主体：轻伤需满十六周岁；致人重伤或死亡满十四周岁即负刑事责任
+          - 实行行为：非法损害他人身体健康的行为（作为或不作为）
+          - 危害结果：达到轻伤以上标准（轻微伤不构成本罪）；区分轻伤、重伤、致死或以特别残忍手段致人重伤造成严重残疾
+          - 因果关系：伤害行为与伤情/死亡结果之间具有刑法上的因果关系，检视介入因素是否中断因果链
+      - id: subjective_elements
+        label: 主观构成要件
+        required: true
+        aliases: [主观要件, 伤害故意]
+        elements:
+          - 伤害故意：明知自己的行为会损害他人身体健康，并且希望或者放任该结果发生
+          - 结果加重犯主观要件：对基本伤害结果持故意，对重伤或死亡加重结果至少具有过失（排除意外事件）
+
+  - id: rechtswidrigkeit
+    label: 违法性
+    order: 2
+    nature: 消极检验
+    checks:
+      - id: grounds_of_justification
+        label: 违法阻却事由
+        required: true
+        aliases: [正当化事由, 正当防卫]
+        elements:
+          - 正当防卫（防卫起因、时间、对象、限度及特殊防卫条款）
+          - 紧急避险
+          - 被害人承诺（轻伤原则上可有效承诺，重伤承诺一般无效）
+          - 体育竞技或正当医疗业务行为
+
+  - id: schuld
+    label: 有责性
+    order: 3
+    nature: 消极检验
+    checks:
+      - id: capacity
+        label: 责任能力
+        required: true
+        aliases: [刑事责任能力]
+        elements:
+          - 刑事责任年龄与精神状态（辨认与控制能力）
+      - id: culpability
+        label: 罪过形式
+        required: true
+        aliases: [罪过]
+        elements:
+          - 故意（轻伤/重伤）或故意加过失（伤害致死），检视假想防卫与防卫过当的责任减免
+
+  - id: special_issues
+    label: 伤情档位与罪名界分
+    order: 4
+    nature: 定罪量刑的特别检视
+    checks:
+      - id: injury_grade
+        label: 伤情鉴定与量刑档位
+        required: true
+        aliases: [轻伤, 重伤, 故意伤害致人死亡]
+        elements:
+          - 轻伤一级/二级：三年以下有期徒刑、拘役或者管制
+          - 重伤一级/二级：三年以上十年以下有期徒刑
+          - 致人死亡或者以特别残忍手段致人重伤造成严重残疾：十年以上有期徒刑、无期徒刑或者死刑
+      - id: distinction_homicide
+        label: 与故意杀人罪及过失致人死亡罪的界分
+        required: false
+        aliases: [伤害故意与杀人故意的区分]
+        elements:
+          - 综合打击部位、工具杀伤力、打击力度、事前起因与事后救助判断系伤害故意还是杀人故意
+          - 与过失致人死亡罪：行为人是否具有伤害故意（如一般推搡无伤害故意致摔死则定过失致人死亡）

@@ -6,7 +6,9 @@ import argparse
 import json
 import sys
 
-from .check import check_report, format_result, format_result_md
+from .check import check_report, format_result, format_result_html, format_result_md
+from .docio import extract_docx_markdown
+from .mcp_server import serve_stdio
 from .practice import render_practice, render_practice_html
 from .render import FORMATS, render_outline
 from .schemas import default_system, list_systems, load_system
@@ -67,16 +69,25 @@ def _cmd_outline(args) -> int:
 
 def _cmd_check(args) -> int:
     system = load_system(args.system) if args.system else default_system(args.domain)
-    with open(args.file, encoding="utf-8") as fh:
-        text = fh.read()
+    if str(args.file).lower().endswith(".docx"):
+        text = extract_docx_markdown(args.file)
+    else:
+        with open(args.file, encoding="utf-8") as fh:
+            text = fh.read()
     result = check_report(system, text)
     if args.format == "json":
         print(json.dumps(result, ensure_ascii=False, indent=2))
+    elif args.format == "html":
+        _write(format_result_html(result), args.out)
     elif args.format == "md":
         _write(format_result_md(result), args.out)
     else:
         _write(format_result(result), args.out)
     return 0 if result["complete"] else 1
+
+
+def _cmd_mcp(args) -> int:
+    return serve_stdio()
 
 
 def _cmd_practice(args) -> int:
@@ -115,18 +126,20 @@ def main(argv=None) -> int:
     outline.add_argument("--out", help="写入文件；缺省打印到标准输出")
     outline.set_defaults(func=_cmd_outline)
 
-    check = sub.add_parser("check", help="校验报告是否遗漏必检环节")
-    check.add_argument("--file", required=True, help="待校验的 Markdown 报告")
+    check = sub.add_parser("check", help="校验报告是否遗漏必检环节（支持 .md / .docx）")
+    check.add_argument("--file", required=True, help="待校验的 Markdown 或 Word (.docx) 报告")
     check.add_argument("--system")
     check.add_argument("--domain")
     check.add_argument(
         "--format",
-        choices=["text", "json", "md"],
+        choices=["text", "json", "md", "html"],
         default="text",
-        help="输出格式：text（默认）/ json / md（可留档的报告）",
+        help="输出格式：text（默认）/ json / md / html（离线可视化报告）",
     )
-    check.add_argument("--out", help="写入文件（md 格式时常用）")
+    check.add_argument("--out", help="写入文件（md/html 格式时常用）")
     check.set_defaults(func=_cmd_check)
+
+    sub.add_parser("mcp", help="启动零依赖 MCP Server（JSON-RPC 2.0 over stdio）").set_defaults(func=_cmd_mcp)
 
     practice = sub.add_parser("practice", help="生成练习卷：只给检视提示，不给完整大纲")
     practice.add_argument("--system", help="检视体系；缺省用默认体系")
