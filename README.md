@@ -4,8 +4,11 @@
 [![version](https://img.shields.io/badge/version-v0.4.0-blue.svg)](https://github.com/liujunchao-nju/gutachten-cn/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![agent skill](https://img.shields.io/badge/agent-skill-8b0000.svg)](SKILL.md)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-在线鉴定式工作台-7f1d1d.svg)](https://liujunchao-nju.github.io/gutachten-cn/)
 
 把「鉴定式案例分析」的方法论编码成可加载、可渲染、可校验的开源工具。覆盖刑法阶层检验、7 大具体罪名程式、民法请求权基础各论与行政行为合法性审查四条线，共 20 套检视体系。集 Python 包、Agent Skill 与零依赖 MCP Server 于一体。
+
+> 免安装在线体验：[鉴定式案例分析工作台（GitHub Pages，20 套体系大纲/练习卷与实时结构自检）](https://liujunchao-nju.github.io/gutachten-cn/)
 
 ## 为什么做这个
 
@@ -197,7 +200,7 @@ print(check_report(system, open("报告.md", encoding="utf-8").read())["missing"
 - 行政行为合法性审查：《行政诉讼法》第 70 条列举的撤销情形。
 - 涵摄方法：总起句（设问）→ 定义 → 归入 → 结论。
 
-测试共 70 项（启用进程内 mtime 缓存，全套测试运行低于 1 秒），其中六项以本仓库收录的公开案例范文作回归基准（每篇范文须覆盖对应体系的全部必检环节）；每次 push 与 PR 会由 [GitHub Actions](https://github.com/liujunchao-nju/gutachten-cn/actions/workflows/tests.yml) 在 Python 3.9 / 3.11 / 3.13 上自动复跑。
+测试共 70 项（启用进程内 mtime 缓存，全套测试运行低于 1 秒），其中六项以本仓库收录的公开案例范文作回归基准（每篇范文须覆盖对应体系的全部必检环节）；每次 push 与 PR 会由 [GitHub Actions](https://github.com/liujunchao-nju/gutachten-cn/actions/workflows/tests.yml) 在 Python 3.10 / 3.11 / 3.12 / 3.13 上自动复跑。
 
 ## 范文
 
