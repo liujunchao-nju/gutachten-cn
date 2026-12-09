@@ -1,7 +1,7 @@
 # gutachten-cn
 
 [![tests](https://github.com/liujunchao-nju/gutachten-cn/actions/workflows/tests.yml/badge.svg)](https://github.com/liujunchao-nju/gutachten-cn/actions/workflows/tests.yml)
-[![version](https://img.shields.io/badge/version-v0.4.0-blue.svg)](https://github.com/liujunchao-nju/gutachten-cn/releases)
+[![PyPI version](https://img.shields.io/pypi/v/gutachten-cn.svg)](https://pypi.org/project/gutachten-cn/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![agent skill](https://img.shields.io/badge/agent-skill-8b0000.svg)](SKILL.md)
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-在线鉴定式工作台-7f1d1d.svg)](https://liujunchao-nju.github.io/gutachten-cn/)
@@ -18,11 +18,13 @@
 
 ## 安装
 
-Python 包（只依赖 `PyYAML`，Python 3.9 及以上）：
+Python 包（已发布至 PyPI，只依赖 `PyYAML`）：
 
 ```bash
-pip install -e .
+pip install gutachten-cn
 ```
+
+从源码开发安装：`pip install -e .`。
 
 作为 agent skill 安装（Claude Code、Codex 等支持本地 skill 的平台）：
 
