@@ -211,3 +211,21 @@ def render_practice_html(system: dict, case: dict | None = None) -> str:
 def available_systems() -> list[str]:
     """全部体系名，供 CLI 报错时提示。"""
     return [s["system"] for s in list_systems()]
+
+def missed_cards(system: dict, result: dict) -> str:
+    """Tab-separated prompts and answers, excluding stopped stages and personal text."""
+    from .check import STATUS_MISSING
+
+    checks = {
+        (stage["label"], check["label"]): check.get("elements", [])
+        for stage in system["stages"] for check in stage.get("checks", [])
+    }
+    rows = []
+    for detail in result["details"]:
+        if detail["status"] != STATUS_MISSING:
+            continue
+        stage, label = detail["stage"], detail["check"]
+        question = f'{system["label"]} / {stage} / {label} 要核对哪些要素？'
+        answer = "、".join(checks[stage, label]) or "请回看该环节的检视大纲"
+        rows.append("\t".join(" ".join(s.split()) for s in (question, answer)))
+    return "".join(row + "\n" for row in rows)

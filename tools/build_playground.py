@@ -60,6 +60,27 @@ table {{ width:100%; border-collapse:collapse; font-size:13px; }}
 th, td {{ text-align:left; padding:8px; border-bottom:1px solid var(--line); }}
 footer {{ text-align:center; color:var(--muted); font-size:12px; padding:24px 16px; }}
 @media (max-width:780px) {{ .grid {{ grid-template-columns:1fr; }} }}
+main, .grid > *, .card, .panel, .wrap {{ min-width:0; }}
+.card {{ overflow-wrap:anywhere; }}
+button:focus-visible,a:focus-visible {{ outline:3px solid #b88630; outline-offset:3px; }}
+.btn:disabled {{ opacity:.55; cursor:not-allowed; }}
+.actions {{ display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; align-items:center; }}
+.review-note {{ background:#f4f6f3; border-left:3px solid var(--brand); padding:12px 14px; margin:12px 0; line-height:1.7; font-size:14px; }}
+.review-note p {{ margin:4px 0; }}
+.review-note button, .jump {{ font:inherit; color:var(--brand); border:0; background:none; cursor:pointer; text-decoration:underline; text-underline-offset:3px; padding:4px; }}
+details > summary {{ cursor:pointer; color:var(--brand); font-weight:600; }}
+.card mark {{ background:#ffe7a3; color:#302317; }}
+.grid select, .grid input {{ max-width:100%; }}
+@media(max-width:600px) {{
+  .grid {{ display:block; }}
+  .card {{ padding:14px; }}
+  h1 {{ font-size:23px; }}
+  .tabs {{ gap:5px; }}
+  .tab {{ padding:9px; font-size:13px; }}
+  .wrap {{ padding-inline:12px; }}
+  .card pre {{ white-space:pre-wrap; overflow-wrap:anywhere; }}
+  .card textarea {{ font-size:16px; }}
+}}
 </style>
 </head>
 <body>
@@ -67,11 +88,12 @@ footer {{ text-align:center; color:var(--muted); font-size:12px; padding:24px 16
   <div class="wrap">
     <div style="font-size:12px;opacity:.85;font-weight:700;">gutachten-cn v{__version__} · 20 套鉴定式检视体系 · 纯前端离线运行</div>
     <h1>鉴定式案例分析（Gutachten）在线工作台</h1>
-    <p class="lead">覆盖刑法阶层与 7 大具体罪名程式、民法请求权基础各论与行政行为合法性审查，支持大纲勾选、苏格拉底式「只问不答」练习卷，以及报告结构、阶层顺序与递进阻断实时校验。完整 Python 包还支持 `.docx` 标题还原校验与 MCP Server。</p>
+    <p class="lead">先按检视体系列出论证，再把报告贴进结构自检。点击命中行回读原文，或将遗漏的环节导出为复习卡片。</p>
   </div>
 </header>
 
 <main class="wrap">
+  <div style="font:14px/1.65 sans-serif;color:var(--muted)">本页在浏览器内处理，刷新后清空。请只使用虚构或脱敏内容。 <a style="color:var(--brand)" href="https://github.com/liujunchao-nju/gutachten-cn">源码与使用说明</a></div>
   <div class="tabs">
     <button class="tab active" onclick="switchTab('outline', this)">20 套体系大纲与练习卷</button>
     <button class="tab" onclick="switchTab('check', this)">案例报告结构自检</button>
@@ -89,6 +111,11 @@ footer {{ text-align:center; color:var(--muted); font-size:12px; padding:24px 16
         </div>
       </div>
       <div id="sysMeta" class="muted" style="margin:12px 0;"></div>
+      <div class="actions">
+        <strong id="progress" aria-live="polite"></strong>
+        <button id="todo" class="btn" aria-pressed="false">只看未完成</button>
+        <button id="resetPractice" class="btn">重练本体系</button>
+      </div>
       <div id="sysBody"></div>
     </div>
   </section>
@@ -107,6 +134,8 @@ footer {{ text-align:center; color:var(--muted); font-size:12px; padding:24px 16
       </div>
       <div class="card">
         <div id="chkSummary"></div>
+        <div class="actions"><button id="cards" class="btn primary">导出漏项卡片</button></div>
+        <p class="muted">点击行号回看原句。TSV 只含大纲问答，跳过已阻断的环节。导入 Anki 时选制表符分隔。</p>
         <div id="chkTable" style="margin-top:12px;overflow-x:auto;"></div>
       </div>
     </div>
@@ -117,6 +146,22 @@ footer {{ text-align:center; color:var(--muted); font-size:12px; padding:24px 16
 
 <script>
 const DATA = {data_json};
+const byId = id => document.getElementById(id);
+function make(tag, text, parent, cls = "") {{
+  const el = document.createElement(tag);
+  el.className = cls;
+  el.textContent = text;
+  parent.append(el);
+  return el;
+}}
+function downloadText(name, content) {{
+  const url = URL.createObjectURL(new Blob([content], {{type:"text/plain;charset=utf-8"}}));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}}
 const STOP_KWS = ["不进入下一阶层","无需进入下一阶层","不再审查","不必再审查","不构成犯罪","阻却违法","阻却责任","正当防卫成立","紧急避险成立","构成要件不该当","请求权不成立"];
 
 function switchTab(id, btn) {{
@@ -127,6 +172,19 @@ function switchTab(id, btn) {{
 }}
 
 function getSystem(id) {{ return DATA.systems.find(s => s.system === id) || DATA.systems[0]; }}
+
+const practice = new Map();
+let pendingOnly = false;
+byId("todo").onclick = () => {{
+  pendingOnly = !pendingOnly;
+  byId("todo").setAttribute("aria-pressed", String(pendingOnly));
+  byId("todo").textContent = pendingOnly ? "显示全部" : "只看未完成";
+  renderSystem();
+}};
+byId("resetPractice").onclick = () => {{
+  practice.delete(byId("sysSelect").value);
+  renderSystem();
+}};
 
 function renderSystem() {{
   const sys = getSystem(document.getElementById("sysSelect").value);
@@ -145,6 +203,25 @@ function renderSystem() {{
     }}).join("");
     return `<div class="stage"><h3 style="margin:0 0 6px;">${{st.order ? st.order + ". " : ""}}${{st.label}} <span class="muted">${{st.nature || ""}}</span></h3>${{checks}}</div>`;
   }}).join("");
+  const done = practice.get(sys.system) || new Set();
+  practice.set(sys.system, done);
+  const boxes = byId("sysBody").querySelectorAll("input[type=checkbox]");
+  function refresh() {{
+    byId("progress").textContent = "本页已练 " + done.size + " / " + boxes.length;
+    boxes.forEach(box => box.closest("div").hidden = pendingOnly && box.checked);
+    byId("sysBody").querySelectorAll(".stage").forEach(stage => {{
+      stage.hidden = pendingOnly && !stage.querySelector("input:not(:checked)");
+    }});
+  }}
+  boxes.forEach((box, i) => {{
+    box.checked = done.has(i);
+    box.onchange = () => {{
+      if (box.checked) done.add(i);
+      else done.delete(i);
+      refresh();
+    }};
+  }});
+  refresh();
 }}
 
 function runCheck() {{
@@ -202,6 +279,26 @@ function runCheck() {{
   document.getElementById("chkTable").innerHTML = `<table><thead><tr><th>阶层</th><th>必检环节</th><th>状态</th><th>命中方式</th></tr></thead><tbody>`
     + details.map(d => `<tr><td>${{d.stage}}</td><td>${{d.check}}</td><td><span class="badge ${{cls[d.status]}}">${{d.status}}</span></td><td>${{d.via}}</td></tr>`).join("")
     + `</tbody></table>`;
+  const cards = [];
+  const body = byId("chkTable").querySelector("tbody");
+  details.forEach((d, i) => {{
+    if (d.line) {{
+      const link = make("button", "第 " + d.line + " 行", body.rows[i].cells[3], "btn");
+      link.onclick = () => {{
+        const field = byId("reportInput");
+        const offset = lines.slice(0, d.line - 1).reduce((sum, line) => sum + line.length + 1, 0);
+        field.focus();
+        field.setSelectionRange(offset, offset + lines[d.line - 1].length);
+      }};
+    }}
+    if (d.status !== "缺失") return;
+    const parts = stages[d.sIdx].checks.find(c => c.label === d.check).elements || [];
+    cards.push([sys.label + " / " + d.stage + " / " + d.check + " 要核对哪些要素？",
+      parts.join("、") || "请回看该环节的检视大纲"].map(t => t.replace(/\\s+/g," ").trim()).join("\\t"));
+  }});
+  byId("cards").disabled = !cards.length;
+  byId("cards").textContent = "导出漏项卡片 · " + cards.length + " 张";
+  byId("cards").onclick = () => downloadText(sys.system + ".tsv", cards.join("\\n") + "\\n");
 }}
 
 function resetSample() {{ document.getElementById("reportInput").value = DATA.sample; runCheck(); }}

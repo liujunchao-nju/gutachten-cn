@@ -9,7 +9,7 @@ import sys
 from .check import check_report, format_result, format_result_html, format_result_md
 from .docio import extract_docx_markdown
 from .mcp_server import serve_stdio
-from .practice import render_practice, render_practice_html
+from .practice import missed_cards, render_practice, render_practice_html
 from .render import FORMATS, render_outline
 from .schemas import default_system, list_systems, load_system
 
@@ -75,6 +75,9 @@ def _cmd_check(args) -> int:
         with open(args.file, encoding="utf-8") as fh:
             text = fh.read()
     result = check_report(system, text)
+    if args.format == "tsv":
+        _write(missed_cards(system, result), args.out)
+        return 0 if result["complete"] else 1
     if args.format == "json":
         print(json.dumps(result, ensure_ascii=False, indent=2))
     elif args.format == "html":
@@ -132,7 +135,7 @@ def main(argv=None) -> int:
     check.add_argument("--domain")
     check.add_argument(
         "--format",
-        choices=["text", "json", "md", "html"],
+        choices=["text", "json", "md", "html", "tsv"],
         default="text",
         help="输出格式：text（默认）/ json / md / html（离线可视化报告）",
     )
