@@ -1,5 +1,7 @@
 # gutachten-cn
 
+**试一个反例**　在结构自检中输入标题「# 客观构成要件」，另起一行写“无法认定正当防卫成立，仍需审查。”。后续环节仍应接受检查。把第二行改为独立的“正当防卫成立。”才会触发跳过提示，可手动展开全部阶层。系统只认有限的整行声明，未识别的自由表述需人工复核。结构命中率不评价论证质量。
+
 **写完一份报告，下一次该练什么？** [打开练习卷](https://liujunchao-nju.github.io/gutachten-cn/)，勾掉已掌握的环节，切换到大纲核对要素。进度按体系保留到刷新为止。结构自检页可定位原句，把漏项导出为 Anki 问答卡，不收录原文或已阻断的环节。
 
 在主分支源码目录执行下方命令。若仍有缺项，退出码为 1，卡片会照常写出。匹配到标题只能说明出现过相应术语。
@@ -209,7 +211,7 @@ print(check_report(system, open("报告.md", encoding="utf-8").read())["missing"
 - 行政行为合法性审查：《行政诉讼法》第 70 条列举的撤销情形。
 - 涵摄方法：总起句（设问）→ 定义 → 归入 → 结论。
 
-主分支测试共 73 项，其中六项以本仓库收录的公开案例范文作回归基准（每篇范文须覆盖对应体系的全部必检环节）；每次 push 与 PR 会由 [GitHub Actions](https://github.com/liujunchao-nju/gutachten-cn/actions/workflows/tests.yml) 在 Python 3.10 / 3.11 / 3.12 / 3.13 上自动复跑。
+主分支测试共 81 项，其中六项以本仓库收录的公开案例范文作回归基准（每篇范文须覆盖对应体系的全部必检环节）；每次 push 与 PR 会由 [GitHub Actions](https://github.com/liujunchao-nju/gutachten-cn/actions/workflows/tests.yml) 在 Python 3.10 / 3.11 / 3.12 / 3.13 上自动复跑。
 
 ## 范文
 

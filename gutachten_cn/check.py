@@ -42,6 +42,14 @@ _STOP_DECLARATIONS = (
     "请求权不成立",
 )
 
+# Full-line declarations only. A term inside a question, quotation or denial
+# is not enough to exempt later stages. The browser uses the same expression.
+STOP_PATTERN = (
+    r"^(?:结论[：:]\s*)?(" + "|".join(_STOP_DECLARATIONS) + r")"
+    r"(?:[，,。；;]\s*(?:" + "|".join(_STOP_DECLARATIONS) + r"))*[。.!！]?$"
+)
+_STOP_LINE = re.compile(STOP_PATTERN)
+
 _LAW_CITE_RE = re.compile(r"《([^》]{2,40})》\s*第([零一二三四五六七八九十百千]+|\d+)条")
 
 
@@ -94,9 +102,9 @@ def _find_stop_line(text: str) -> tuple[int, str] | None:
     for lineno, line in enumerate(text.splitlines(), 1):
         if line.lstrip().startswith("|"):
             continue
-        for kw in _STOP_DECLARATIONS:
-            if kw in line:
-                return lineno, kw
+        match = _STOP_LINE.fullmatch(line.strip())
+        if match:
+            return lineno, match.group(1)
     return None
 
 
@@ -227,6 +235,8 @@ def check_report(system: dict, text: str) -> dict:
                 "tier": tier,
             }
         )
+        if d["status"] == STATUS_HEADING and not char_count:
+            depth_warnings.append(f"「{d['stage']} / {d['check']}」只有标题，未见紧随标题的论证正文")
         if d["status"] == STATUS_BODY and char_count < 30:
             depth_warnings.append(
                 f"「{d['stage']} / {d['check']}」仅在正文提及且篇幅极短（约 {char_count} 字），请复核是否需要补足涵摄论证"

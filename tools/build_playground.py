@@ -13,10 +13,13 @@ sys.path.insert(0, str(ROOT))
 from gutachten_cn import __version__, list_systems  # noqa: E402
 
 
+from gutachten_cn.check import STOP_PATTERN  # noqa: E402
+
+
 def build() -> pathlib.Path:
     systems = list_systems()
     sample = (ROOT / "examples" / "criminal_sample.md").read_text(encoding="utf-8")
-    payload = {"version": __version__, "systems": systems, "sample": sample}
+    payload = {"version": __version__, "systems": systems, "sample": sample, "stopPattern": STOP_PATTERN}
     data_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
 
     html = f"""<!DOCTYPE html>
@@ -124,7 +127,7 @@ details > summary {{ cursor:pointer; color:var(--brand); font-weight:600; }}
     <div class="grid">
       <div class="card">
         <label>校验所用检视体系</label>
-        <select id="chkSys" onchange="runCheck()"></select>
+        <select id="chkSys" onchange="byId('sysSelect').value=this.value;renderSystem();runCheck()"></select>
         <label>粘贴 Markdown 案例分析报告（已预置公开案例范文）</label>
         <textarea id="reportInput" oninput="runCheck()"></textarea>
         <div style="margin-top:10px;display:flex;gap:8px;">
@@ -136,6 +139,8 @@ details > summary {{ cursor:pointer; color:var(--brand); font-weight:600; }}
         <div id="chkSummary"></div>
         <div class="actions"><button id="cards" class="btn primary">导出漏项卡片</button></div>
         <p class="muted">点击行号回看原句。TSV 只含大纲问答，跳过已阻断的环节。导入 Anki 时选制表符分隔。</p>
+        <div id="diagnosis" class="review-note" role="status"></div>
+        <label><input id="ignoreStop" type="checkbox" style="width:auto" onchange="runCheck()"> 展开检查全部阶层，忽略终止声明</label>
         <div id="chkTable" style="margin-top:12px;overflow-x:auto;"></div>
       </div>
     </div>
@@ -162,7 +167,7 @@ function downloadText(name, content) {{
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }}
-const STOP_KWS = ["不进入下一阶层","无需进入下一阶层","不再审查","不必再审查","不构成犯罪","阻却违法","阻却责任","正当防卫成立","紧急避险成立","构成要件不该当","请求权不成立"];
+const stopLinePattern = new RegExp(DATA.stopPattern);
 
 function switchTab(id, btn) {{
   document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
@@ -189,6 +194,10 @@ byId("resetPractice").onclick = () => {{
 function renderSystem() {{
   const sys = getSystem(document.getElementById("sysSelect").value);
   const mode = document.getElementById("modeSelect").value;
+  if (byId("chkSys").value !== sys.system) {{
+    byId("chkSys").value = sys.system;
+    runCheck();
+  }}
   document.getElementById("sysMeta").innerHTML = `<strong>${{sys.label}}</strong>（<code>${{sys.system}}</code>）· 依据：${{(sys.source || "").replace(/\\n/g, " ")}}`;
   const stages = [...sys.stages].sort((a,b) => (a.order||999) - (b.order||999));
   document.getElementById("sysBody").innerHTML = stages.map(st => {{
@@ -231,7 +240,7 @@ function runCheck() {{
   let stopLine = null, stopKw = null;
   for (let i = 0; i < lines.length; i++) {{
     if (lines[i].trim().startsWith("|")) continue;
-    const kw = STOP_KWS.find(k => lines[i].includes(k));
+    const kw = !byId("ignoreStop").checked && stopLinePattern.exec(lines[i].trim())?.[1];
     if (kw) {{ stopLine = i + 1; stopKw = kw; break; }}
   }}
   const stages = [...sys.stages].sort((a,b) => (a.order||999) - (b.order||999));
@@ -274,11 +283,24 @@ function runCheck() {{
   const cov = active ? (found / active * 100).toFixed(1) : "100.0";
   const cls = {{ "标题": "b-ok", "正文": "b-warn", "已阻断": "b-stop", "缺失": "b-miss" }};
   document.getElementById("chkSummary").innerHTML = `
-    <div style="font-size:18px;font-weight:700;margin-bottom:6px;">有效覆盖率：${{cov}}%（命中 ${{found}} / ${{active}}）</div>
+    <div style="font-size:18px;font-weight:700;margin-bottom:6px;">结构命中率：${{cov}}%（命中 ${{found}} / ${{active}}）</div>
     ${{orderIssues.length ? `<div style="color:var(--brand);font-size:13px;">阶层顺序预警：${{orderIssues.join("；")}}</div>` : ""}}`;
   document.getElementById("chkTable").innerHTML = `<table><thead><tr><th>阶层</th><th>必检环节</th><th>状态</th><th>命中方式</th></tr></thead><tbody>`
     + details.map(d => `<tr><td>${{d.stage}}</td><td>${{d.check}}</td><td><span class="badge ${{cls[d.status]}}">${{d.status}}</span></td><td>${{d.via}}</td></tr>`).join("")
     + `</tbody></table>`;
+  const box = byId("diagnosis");
+  box.replaceChildren();
+  make("strong", "当前体系 · " + sys.label, box);
+  make("p","按所选体系匹配标题和关键词。命中不代表适用该体系，也无法据此判断论证是否成立。",box);
+  if (stopLine && details.some(d => d.status === "已阻断"))
+    make("p", "第 " + stopLine + " 行含单独的终止声明「" + stopKw + "」。请核对是否确需跳过后续环节。",box);
+  const empty = details.filter(d => {{
+    if (d.status !== "标题") return false;
+    const next = headings.find(([n]) => n > d.line);
+    return !lines.slice(d.line, next ? next[0]-1 : lines.length).some(s => s.trim() && !s.trim().startsWith("|"));
+  }});
+  if (empty.length) make("p","仅有标题，未见紧随其后的正文 " + empty.map(d=>d.check).join("、"),box);
+  if (details.some(d => d.status === "正文")) make("p","仅在正文中出现的术语请回看上下文，确认是否实际分析过。",box);
   const cards = [];
   const body = byId("chkTable").querySelector("tbody");
   details.forEach((d, i) => {{
@@ -301,7 +323,7 @@ function runCheck() {{
   byId("cards").onclick = () => downloadText(sys.system + ".tsv", cards.join("\\n") + "\\n");
 }}
 
-function resetSample() {{ document.getElementById("reportInput").value = DATA.sample; runCheck(); }}
+function resetSample() {{ byId("chkSys").value=byId("sysSelect").value="three-tier"; byId("ignoreStop").checked=false; renderSystem(); document.getElementById("reportInput").value = DATA.sample; runCheck(); }}
 
 const opts = DATA.systems.map(s => `<option value="${{s.system}}">[${{s.domain}}] ${{s.label}} (${{s.system}})</option>`).join("");
 document.getElementById("sysSelect").innerHTML = opts;
