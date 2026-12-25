@@ -8,7 +8,7 @@ from .practice import render_practice, render_practice_html
 from .render import render_outline
 from .schemas import default_system, list_systems, load_system, ordered_stages
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 __all__ = [
     "DocxError",
