@@ -27,7 +27,7 @@
 
 ## 安装
 
-Python 包（已发布至 PyPI，只依赖 `PyYAML`）：
+Python 包（已发布至 PyPI，零运行时第三方依赖；开发期编辑 YAML 可选 `[yaml]`）：
 
 ```bash
 pip install gutachten-cn
@@ -211,7 +211,7 @@ print(check_report(system, open("报告.md", encoding="utf-8").read())["missing"
 - 行政行为合法性审查：《行政诉讼法》第 70 条列举的撤销情形。
 - 涵摄方法：总起句（设问）→ 定义 → 归入 → 结论。
 
-主分支测试共 81 项，其中六项以本仓库收录的公开案例范文作回归基准（每篇范文须覆盖对应体系的全部必检环节）；每次 push 与 PR 会由 [GitHub Actions](https://github.com/liujunchao-nju/gutachten-cn/actions/workflows/tests.yml) 在 Python 3.10 / 3.11 / 3.12 / 3.13 上自动复跑。
+主分支测试共 86 项（含统一 106 条法条自动核验、代码块过滤、加粗阻断声明与互斥区间深度诊断），其中六项以本仓库收录的公开案例范文作回归基准（每篇范文须覆盖对应体系的全部必检环节）；每次 push 与 PR 会由 [GitHub Actions](https://github.com/liujunchao-nju/gutachten-cn/actions/workflows/tests.yml) 在 Python 3.10 / 3.11 / 3.12 / 3.13 上自动复跑。
 
 ## 范文
 
