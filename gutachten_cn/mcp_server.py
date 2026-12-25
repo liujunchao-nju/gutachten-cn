@@ -2,6 +2,9 @@
 
 启动方式：
     gutachten-cn mcp
+
+支持：UTF-8 Windows stdio、紧凑 JSON（节省 LLM Token）、Resources、Prompts、
+JSON-RPC Batch 请求与基础参数校验。
 """
 
 from __future__ import annotations
@@ -13,11 +16,12 @@ from typing import Any
 from .check import check_report
 from .practice import render_practice
 from .render import render_outline
-from .schemas import default_system, list_systems, load_system
+from .schemas import default_system, list_systems, load_system, load_unified_laws
 
-__all__ = ["TOOLS", "handle_request", "serve_stdio"]
+__all__ = ["TOOLS", "RESOURCES", "PROMPTS", "handle_request", "serve_stdio"]
 
 PROTOCOL_VERSION = "2024-11-05"
+SUPPORTED_VERSIONS = ("2025-03-26", "2024-11-05")
 
 TOOLS: list[dict[str, Any]] = [
     {
@@ -61,7 +65,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "gutachten_check",
-        "description": "校验鉴定式案例分析报告：三级证据命中、阶层顺序倒置预警、递进阻断豁免、论证深度（字数比例）诊断与引用法条抽取。",
+        "description": "校验鉴定式案例分析报告：三级证据命中、阶层顺序倒置预警、递进阻断豁免、互斥区间论证深度诊断与统一法条白名单自动核验。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -74,6 +78,33 @@ TOOLS: list[dict[str, Any]] = [
     },
 ]
 
+RESOURCES: list[dict[str, Any]] = [
+    {"uri": "gutachten://systems", "name": "20套鉴定式检视体系索引", "mimeType": "application/json"},
+    {"uri": "gutachten://laws", "name": "统一核验法条白名单（106+条）", "mimeType": "application/json"},
+]
+
+PROMPTS: list[dict[str, Any]] = [
+    {
+        "name": "examine_case",
+        "description": "按鉴定式三阶层/请求权基础框架审查案例分析报告",
+        "arguments": [{"name": "system", "description": "检视体系标识", "required": False}],
+    }
+]
+
+
+def _dump(obj: Any) -> str:
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+
+
+def _validate_required(tool_name: str, args: dict[str, Any]) -> None:
+    if not isinstance(args, dict):
+        raise ValueError("arguments must be an object")
+    schema = next((t["inputSchema"] for t in TOOLS if t["name"] == tool_name), None)
+    if schema:
+        missing = [k for k in schema.get("required") or [] if k not in args]
+        if missing:
+            raise ValueError(f"Missing required argument(s) for {tool_name}: {', '.join(missing)}")
+
 
 def _resolve_system(args: dict[str, Any]) -> dict:
     if args.get("system"):
@@ -82,6 +113,7 @@ def _resolve_system(args: dict[str, Any]) -> dict:
 
 
 def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
+    _validate_required(name, args)
     if name == "gutachten_list_systems":
         return {
             "count": len(list_systems()),
@@ -105,7 +137,20 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     raise KeyError(f"Unknown tool: {name}")
 
 
-def handle_request(req: dict[str, Any]) -> dict[str, Any] | None:
+def _read_resource(uri: str) -> dict[str, Any]:
+    if uri == "gutachten://systems":
+        return {"systems": [{"system": s["system"], "label": s["label"], "domain": s.get("domain", "")} for s in list_systems()]}
+    if uri == "gutachten://laws":
+        laws = load_unified_laws()
+        return {"count": len(laws), "laws": laws}
+    raise KeyError(f"Unknown resource URI: {uri}")
+
+
+def handle_request(req: dict[str, Any] | list[dict[str, Any]]) -> dict[str, Any] | list[dict[str, Any]] | None:
+    if isinstance(req, list):
+        replies = [r for item in req if (r := handle_request(item)) is not None]
+        return replies or None
+
     method = req.get("method", "")
     req_id = req.get("id")
     params = req.get("params") or {}
@@ -113,12 +158,14 @@ def handle_request(req: dict[str, Any]) -> dict[str, Any] | None:
     if method == "notifications/initialized":
         return None
     if method == "initialize":
+        client_ver = params.get("protocolVersion")
+        ver = client_ver if client_ver in SUPPORTED_VERSIONS else PROTOCOL_VERSION
         return {
             "jsonrpc": "2.0",
             "id": req_id,
             "result": {
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {"tools": {}},
+                "protocolVersion": ver,
+                "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
                 "serverInfo": {"name": "gutachten-cn", "version": "0.4.0"},
             },
         }
@@ -126,6 +173,43 @@ def handle_request(req: dict[str, Any]) -> dict[str, Any] | None:
         return {"jsonrpc": "2.0", "id": req_id, "result": {}}
     if method == "tools/list":
         return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}}
+    if method == "resources/list":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"resources": RESOURCES}}
+    if method == "resources/read":
+        uri = params.get("uri", "")
+        try:
+            data = _read_resource(uri)
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {"contents": [{"uri": uri, "mimeType": "application/json", "text": _dump(data)}]},
+            }
+        except Exception as exc:
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32002, "message": str(exc)}}
+    if method == "prompts/list":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"prompts": PROMPTS}}
+    if method == "prompts/get":
+        name = params.get("name", "")
+        args = params.get("arguments") or {}
+        if name != "examine_case":
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": f"Unknown prompt: {name}"}}
+        sys_id = args.get("system") or "three-tier"
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "description": "按鉴定式体系校验案例分析报告",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": {
+                            "type": "text",
+                            "text": f"请调用 gutachten_check（system='{sys_id}'）校验以下报告，并关注阶层顺序、阻断声明、论证深度分布与法条白名单核验结果。",
+                        },
+                    }
+                ],
+            },
+        }
     if method == "tools/call":
         try:
             payload = _call_tool(params.get("name", ""), params.get("arguments") or {})
@@ -133,7 +217,7 @@ def handle_request(req: dict[str, Any]) -> dict[str, Any] | None:
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
-                    "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False, indent=2)}],
+                    "content": [{"type": "text", "text": _dump(payload)}],
                     "isError": False,
                 },
             }
@@ -151,7 +235,18 @@ def handle_request(req: dict[str, Any]) -> dict[str, Any] | None:
     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
 
 
+def _ensure_utf8_stdio() -> None:
+    for stream in (sys.stdin, sys.stdout):
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
 def serve_stdio() -> int:
+    _ensure_utf8_stdio()
     for raw_line in sys.stdin:
         line = raw_line.strip()
         if not line:
@@ -160,12 +255,12 @@ def serve_stdio() -> int:
             req = json.loads(line)
         except json.JSONDecodeError as exc:
             sys.stdout.write(
-                json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {exc}"}}) + "\n"
+                _dump({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {exc}"}}) + "\n"
             )
             sys.stdout.flush()
             continue
         resp = handle_request(req)
         if resp is not None:
-            sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
+            sys.stdout.write(_dump(resp) + "\n")
             sys.stdout.flush()
     return 0

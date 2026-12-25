@@ -21,7 +21,7 @@ from __future__ import annotations
 import html
 import re
 
-from .schemas import ordered_stages
+from .schemas import load_unified_laws, ordered_stages
 
 STATUS_HEADING = "标题"
 STATUS_BODY = "正文"
@@ -42,15 +42,70 @@ _STOP_DECLARATIONS = (
     "请求权不成立",
 )
 
-# Full-line declarations only. A term inside a question, quotation or denial
-# is not enough to exempt later stages. The browser uses the same expression.
+# Full-line declarations only (tolerating Markdown bold/italic emphasis and standard legal lead-ins).
+# A term inside a question, quotation, conditional, or denial (e.g. "无法认定正当防卫成立，仍需审查")
+# must NOT exempt later stages.
 STOP_PATTERN = (
-    r"^(?:结论[：:]\s*)?(" + "|".join(_STOP_DECLARATIONS) + r")"
+    r"^(?:(?:结论|综上|因此|据此|故)[：:，,]\s*)?(" + "|".join(_STOP_DECLARATIONS) + r")"
     r"(?:[，,。；;]\s*(?:" + "|".join(_STOP_DECLARATIONS) + r"))*[。.!！]?$"
 )
 _STOP_LINE = re.compile(STOP_PATTERN)
-
+_EMPHASIS_STRIP_RE = re.compile(r"[*_`]+")
 _LAW_CITE_RE = re.compile(r"《([^》]{2,40})》\s*第([零一二三四五六七八九十百千]+|\d+)条")
+
+_CN_DIGITS = {"零": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+_CN_UNITS = {"十": 10, "百": 100, "千": 1000}
+
+
+def _parse_art_num(raw: str) -> int | None:
+    if raw.isdigit():
+        return int(raw)
+    section = 0
+    number = 0
+    for ch in raw:
+        if ch in _CN_DIGITS:
+            number = _CN_DIGITS[ch]
+        elif ch in _CN_UNITS:
+            section += (number or 1) * _CN_UNITS[ch]
+            number = 0
+        else:
+            return None
+    return section + number
+
+
+def _norm_law_name(name: str) -> str:
+    cleaned = "".join(name.split()).replace("〈", "《").replace("〉", "》")
+    return cleaned[len("中华人民共和国"):] if cleaned.startswith("中华人民共和国") else cleaned
+
+
+def _verify_cited_laws(cited: list[str]) -> dict:
+    """将报告中提取的引用法条对照统一 106+ 条白名单自动核验。"""
+    unified = load_unified_laws()
+    if not unified or not cited:
+        return {"total_cited": len(cited), "verified": [], "unverified": list(cited), "whitelist_size": len(unified)}
+    known_pairs: set[tuple[str, int]] = set()
+    for rec in unified.values():
+        try:
+            art = int(rec["article"])
+        except (TypeError, ValueError):
+            continue
+        known_pairs.add((_norm_law_name(rec["law"]), art))
+        key = str(rec.get("key", ""))
+        if "第" in key:
+            known_pairs.add((_norm_law_name(key.split("第", 1)[0]), art))
+    verified: list[str] = []
+    unverified: list[str] = []
+    for item in cited:
+        m = _LAW_CITE_RE.fullmatch(item)
+        if not m:
+            unverified.append(item)
+            continue
+        num = _parse_art_num(m.group(2))
+        if num is not None and (_norm_law_name(m.group(1)), num) in known_pairs:
+            verified.append(item)
+        else:
+            unverified.append(item)
+    return {"total_cited": len(cited), "verified": verified, "unverified": unverified, "whitelist_size": len(unified)}
 
 
 def required_checks(system: dict) -> list[tuple[str, str, str]]:
@@ -72,10 +127,25 @@ def _aliases(chk: dict) -> list[str]:
     return names
 
 
-def _headings_with_lines(text: str) -> list[tuple[int, str]]:
-    """提取 Markdown 标题行及其 1-based 行号。"""
-    out = []
+def _active_lines(text: str) -> list[tuple[int, str]]:
+    """过滤 fenced 代码块（```）与 HTML 注释，保留原始 1-based 行号。"""
+    out: list[tuple[int, str]] = []
+    in_fence = False
     for lineno, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence or stripped.startswith("<!--"):
+            continue
+        out.append((lineno, line))
+    return out
+
+
+def _headings_with_lines(text: str) -> list[tuple[int, str]]:
+    """提取 Markdown 标题行及其 1-based 行号（排除代码块内 `#` 注释）。"""
+    out = []
+    for lineno, line in _active_lines(text):
         stripped = line.strip()
         if stripped.startswith("#"):
             out.append((lineno, stripped.lstrip("#").strip()))
@@ -98,11 +168,12 @@ def _extract_cited_laws(text: str) -> list[str]:
 
 
 def _find_stop_line(text: str) -> tuple[int, str] | None:
-    """查找最早出现的递进阻断声明及其行号。"""
-    for lineno, line in enumerate(text.splitlines(), 1):
+    """查找最早出现的递进阻断声明及其行号（剥离加粗/斜体标记）。"""
+    for lineno, line in _active_lines(text):
         if line.lstrip().startswith("|"):
             continue
-        match = _STOP_LINE.fullmatch(line.strip())
+        cleaned = _EMPHASIS_STRIP_RE.sub("", line.strip()).strip()
+        match = _STOP_LINE.fullmatch(cleaned)
         if match:
             return lineno, match.group(1)
     return None
@@ -127,6 +198,11 @@ def check_report(system: dict, text: str) -> dict:
     """
     headings = _headings_with_lines(text)
     raw_lines = text.splitlines()
+    active_body_lines = [
+        (lineno, line)
+        for lineno, line in _active_lines(text)
+        if not line.lstrip().startswith("|")
+    ]
     stop_info = _find_stop_line(text)
 
     details: list[dict] = []
@@ -138,8 +214,9 @@ def check_report(system: dict, text: str) -> dict:
         for chk in stage.get("checks") or []:
             if not chk.get("required"):
                 continue
+            aliases = _aliases(chk)
             hit = None
-            for alias in _aliases(chk):
+            for alias in aliases:
                 for lineno, h in headings:
                     if alias in h:
                         hit = {"status": STATUS_HEADING, "matched_via": alias, "line": lineno}
@@ -147,17 +224,12 @@ def check_report(system: dict, text: str) -> dict:
                 if hit is not None:
                     break
             if hit is None:
-                for lineno, line in enumerate(raw_lines, 1):
-                    if line.lstrip().startswith("|"):
-                        continue
-                    if any(alias in line for alias in _aliases(chk)):
-                        hit = {
-                            "status": STATUS_BODY,
-                            "matched_via": next(
-                                a for a in _aliases(chk) if a in line
-                            ),
-                            "line": lineno,
-                        }
+                for lineno, line in active_body_lines:
+                    for alias in aliases:
+                        if alias in line:
+                            hit = {"status": STATUS_BODY, "matched_via": alias, "line": lineno}
+                            break
+                    if hit is not None:
                         break
             if hit is not None and hit.get("line"):
                 if stage_min_line is None or hit["line"] < stage_min_line:
@@ -207,21 +279,24 @@ def check_report(system: dict, text: str) -> dict:
                 f"「{label_b}」（第 {line_b} 行）出现在前置阶层「{label_a}」（第 {line_a} 行）之前，疑似阶层顺序倒置"
             )
 
-    # 3. 论证深度比例分析（统计各命中环节至下一标题间的正文字符数，落实比例原则）
-    heading_lines = [ln for ln, _ in headings]
+    # 3. 论证深度比例分析（使用互斥区间：截止到下一标题或下一个命中项行号，避免同节双计）
+    boundary_lines = sorted(
+        {ln for ln, _ in headings}
+        | {d["line"] for d in details if d["status"] in (STATUS_HEADING, STATUS_BODY) and d.get("line")}
+    )
     depth_profile: list[dict] = []
     depth_warnings: list[str] = []
     for d in details:
         if d["status"] not in (STATUS_HEADING, STATUS_BODY) or not d.get("line"):
             continue
         start_ln = d["line"]
-        next_h = next((hl for hl in heading_lines if hl > start_ln), len(raw_lines) + 1)
+        next_b = next((bl for bl in boundary_lines if bl > start_ln), len(raw_lines) + 1)
         seg_lines = [
             ln_txt.strip()
-            for ln_txt in raw_lines[start_ln : next_h - 1]
+            for ln_txt in raw_lines[start_ln : next_b - 1]
             if ln_txt.strip() and not ln_txt.lstrip().startswith("|")
         ]
-        # 若本身是正文命中且紧邻无独立标题段，则计入该行本身
+        # 若本身是正文命中，计入该行本身
         if d["status"] == STATUS_BODY and start_ln - 1 < len(raw_lines):
             seg_lines.insert(0, raw_lines[start_ln - 1].strip())
         char_count = sum(len(re.sub(r"\s+", "", s)) for s in seg_lines)
@@ -254,6 +329,7 @@ def check_report(system: dict, text: str) -> dict:
     ]
     active_total = sum(1 for d in details if d["status"] != STATUS_STOPPED)
     coverage = (len(found) / active_total * 100) if active_total else 100.0
+    cited_laws = _extract_cited_laws(text)
     return {
         "system": system["system"],
         "label": system["label"],
@@ -265,7 +341,8 @@ def check_report(system: dict, text: str) -> dict:
         "complete": not missing,
         "order_issues": order_issues,
         "stopped_at": stopped_at,
-        "cited_laws": _extract_cited_laws(text),
+        "cited_laws": cited_laws,
+        "law_verification": _verify_cited_laws(cited_laws),
         "depth_profile": depth_profile,
         "depth_warnings": depth_warnings,
     }
