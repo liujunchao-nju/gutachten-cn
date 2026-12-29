@@ -1,15 +1,15 @@
 ---
 name: gutachten-cn
 description: 鉴定式案例分析（Gutachten）检视程式工具。当用户需要按三阶层犯罪论、二阶层体系、四要件（法考口径）分析刑法案例，或按请求权基础方法分析民法案例，或审查行政行为合法性时使用；也可用于生成可勾选的检视大纲、生成只给提示的练习卷、校验案例分析报告是否遗漏必检环节。触发词：鉴定式案例分析、Gutachten、三阶层检验、二阶层、四要件、请求权基础、涵摄、构成要件该当性、违法阻却事由、有责性、犯罪论检视、案例研习报告、盗窃罪、诈骗罪、故意杀人罪、侵占罪、不当得利、无因管理、侵权行为、契约、行政行为合法性审查、检视程式、漏项检查。
-version: 0.3.0
+version: 0.5.0
 ---
 
 # gutachten-cn：鉴定式案例分析的检视程式工具
 
 把「鉴定式案例分析」的方法论编码成可加载、可渲染、可校验的开源工具。
-检视程式全部定义在 YAML 中（方法论即数据），Python 代码只负责加载、
-渲染与校验。覆盖刑法阶层检验、具体罪名程式、民法请求权基础各论、
-行政行为合法性审查共 17 套体系。
+检视程式全部定义在 YAML 中（方法论即数据），构建期编译为内置
+`schemas/bundle.json`，运行时零第三方依赖。覆盖刑法阶层检验、
+7 大具体罪名程式、民法请求权基础各论、行政行为合法性审查共 20 套体系。
 
 ## 一、什么时候用本 skill
 
@@ -27,7 +27,8 @@ version: 0.3.0
 ## 二、安装
 
 ```bash
-pip install -e .        # 只依赖 PyYAML，Python 3.9+
+pip install gutachten-cn       # 零运行时第三方依赖，Python 3.9+
+pip install -e ".[dev]"        # 源码开发与测试（含 pytest、PyYAML）
 ```
 
 作为 agent skill 安装（Claude Code / Codex 等支持本地 skill 的平台）：
@@ -36,15 +37,16 @@ pip install -e .        # 只依赖 PyYAML，Python 3.9+
 npx skills add https://github.com/liujunchao-nju/gutachten-cn
 ```
 
-## 三、五个子命令
+## 三、六个子命令
 
 | 命令 | 用途 | 何时用 |
 |---|---|---|
-| `list` | 列出全部检视体系 | 不确定用哪套体系时 |
+| `list` | 列出全部 20 套检视体系 | 不确定用哪套体系时 |
 | `show --system X` | 查看体系的说明、涵摄方法与规则依据 | 选定体系后，先看依据再动手 |
 | `outline` | 生成可勾选检视大纲（md 或 html） | 拿到案件材料后，先立骨架再写作 |
-| `practice` | 生成练习卷：只给设问与要素数量，不给要素内容 | 训练场景，防止照抄大纲 |
-| `check` | 校验报告是否遗漏必检环节，输出覆盖率 | 成稿后自查 |
+| `practice` | 生成练习卷：只给设问与要素数量，不给要素内容（md 或 html） | 训练场景，防止照抄大纲 |
+| `check` | 校验报告是否遗漏必检环节（支持 `.md` / `.docx`，输出 `text / json / md / html / tsv`） | 成稿后自查 |
+| `mcp` | 启动零依赖 MCP Server（JSON-RPC 2.0 over stdio） | 在 Claude Desktop / Cursor / Codex 中直接调用 |
 
 ```bash
 python -m gutachten_cn list
@@ -52,7 +54,11 @@ python -m gutachten_cn show --system three-tier
 python -m gutachten_cn outline --system three-tier --case case.json --format html --out outline.html
 python -m gutachten_cn practice --system claim-basis --case case.json
 python -m gutachten_cn check --system three-tier --file report.md --format md --out check-report.md
+python -m gutachten_cn check --system three-tier --file report.docx --format html --out check-report.html
+python -m gutachten_cn mcp
 ```
+
+`check` 支持**多事实单元独立校验**：当报告包含多个独立事实单元（如 `# 事实单元一`、`# 事实单元二` 或多节重复同一必检环节标题）时，递进阻断声明仅在其所属事实单元内生效，不会掩盖其他单元的缺失环节。
 
 ## 四、典型工作流
 
@@ -97,12 +103,9 @@ check：校验必检环节覆盖率，缺失项逐项补写
 
 ## 六、降级说明
 
-- 环境无 PyYAML：无法加载检视程式，本 skill 不可用（无纯标准库兜底路径，
-  这是有意的取舍：方法论数据的完整性优先）。
-- 报告的 Markdown 结构混乱（无标题、无层级）：`check` 退化为正文文本
-  匹配，覆盖率仍可参考，但标题命中数会偏低。
-- 案件材料为 PDF/图片：先自行转成 Markdown 再进入工作流，本工具不提供
-  文档解析。
+- 运行时默认直接读取内置 `schemas/bundle.json`，**无需安装 PyYAML 或其他第三方依赖**；仅当 `bundle.json` 缺失且未安装 `PyYAML` 时才无法加载 YAML 源。
+- 报告的 Markdown 结构混乱（无标题、无层级）：`check` 退化为正文文本匹配，覆盖率仍可参考，但标题命中数会偏低。
+- 案件材料为 PDF/图片：先自行转成 Markdown 再进入工作流（Word `.docx` 可直接传给 `check`）。
 
 ## 七、目录结构
 
@@ -111,17 +114,20 @@ gutachten-cn/
 ├── SKILL.md                     # 本文件
 ├── README.md                    # 项目主页
 ├── gutachten_cn/
-│   ├── schemas/                 # 全部检视程式（方法论即数据）
-│   │   ├── criminal/            # 三阶层、二阶层、四要件、五步分析法、犯罪形态、罪名程式
+│   ├── schemas/                 # 全部 20 套检视程式（YAML 源 + 内置 bundle.json）
+│   │   ├── bundle.json          # 零依赖运行时数据（20 套体系 + 106+ 条统一核验法条）
+│   │   ├── criminal/            # 三阶层、二阶层、四要件、五步分析法、犯罪形态、七大罪名程式
 │   │   ├── civil/               # 请求权基础七步 + 契约、侵权、物权、不当得利、无因管理
 │   │   ├── administrative/      # 行政行为合法性审查
 │   │   └── shared/              # 论证深度比例原则
-│   ├── check.py                 # 漏项校验（标题/正文/缺失三级证据 + 同义词）
+│   ├── check.py                 # 漏项校验（三级证据 + 多单元阻断隔离 + 顺序/深度/法条核验）
+│   ├── docio.py                 # DOCX 标题还原读取
+│   ├── mcp_server.py            # 零依赖 MCP Server
 │   ├── render.py                # 大纲渲染（md / html）
-│   ├── practice.py              # 练习卷渲染
+│   ├── practice.py              # 练习卷与缺项 Anki 卡片渲染
 │   └── cli.py                   # 命令行入口
 ├── examples/                    # 六篇公开案例范文（回归基准）
-└── tests/                       # 测试（范文覆盖率锚定）
+└── tests/                       # 测试（范文覆盖率锚定与回归测试）
 ```
 
 ## 八、配套 skill

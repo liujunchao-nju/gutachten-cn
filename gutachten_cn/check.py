@@ -51,6 +51,10 @@ STOP_PATTERN = (
 )
 _STOP_LINE = re.compile(STOP_PATTERN)
 _EMPHASIS_STRIP_RE = re.compile(r"[*_`]+")
+_HEADING_LEVEL_RE = re.compile(r"^(#+)\s*(.*)$")
+_STANDALONE_UNIT_RE = re.compile(
+    r"^(?:[一二三四五六七八九十\d]+[、.．]\s*)?(?:事实)?单元[一二三四五六七八九十\d]+(?:\s*[（(][^）)]*[）)])?$"
+)
 _LAW_CITE_RE = re.compile(r"《([^》]{2,40})》\s*第([零一二三四五六七八九十百千]+|\d+)条")
 
 _CN_DIGITS = {"零": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
@@ -142,14 +146,21 @@ def _active_lines(text: str) -> list[tuple[int, str]]:
     return out
 
 
-def _headings_with_lines(text: str) -> list[tuple[int, str]]:
-    """提取 Markdown 标题行及其 1-based 行号（排除代码块内 `#` 注释）。"""
-    out = []
-    for lineno, line in _active_lines(text):
+def _headings_from_lines(active_lines: list[tuple[int, str]]) -> list[tuple[int, int, str]]:
+    """提取 Markdown 标题的 (1-based 行号, 级别, 文本)。"""
+    out: list[tuple[int, int, str]] = []
+    for lineno, line in active_lines:
         stripped = line.strip()
         if stripped.startswith("#"):
-            out.append((lineno, stripped.lstrip("#").strip()))
+            m = _HEADING_LEVEL_RE.match(stripped)
+            if m:
+                out.append((lineno, len(m.group(1)), m.group(2).strip()))
     return out
+
+
+def _headings_with_lines(text: str) -> list[tuple[int, str]]:
+    """提取 Markdown 标题行及其 1-based 行号（排除代码块内 `#` 注释）。"""
+    return [(lineno, title) for lineno, _, title in _headings_from_lines(_active_lines(text))]
 
 
 def _headings(text: str) -> list[str]:
@@ -167,9 +178,9 @@ def _extract_cited_laws(text: str) -> list[str]:
     return seen
 
 
-def _find_stop_line(text: str) -> tuple[int, str] | None:
-    """查找最早出现的递进阻断声明及其行号（剥离加粗/斜体标记）。"""
-    for lineno, line in _active_lines(text):
+def _find_stop_line_in_lines(active_lines: list[tuple[int, str]]) -> tuple[int, str] | None:
+    """在指定行集合内查找最早出现的递进阻断声明及其原始行号。"""
+    for lineno, line in active_lines:
         if line.lstrip().startswith("|"):
             continue
         cleaned = _EMPHASIS_STRIP_RE.sub("", line.strip()).strip()
@@ -179,31 +190,101 @@ def _find_stop_line(text: str) -> tuple[int, str] | None:
     return None
 
 
-def _matchable(text: str) -> str:
-    """排除 Markdown 表格行后再做匹配。
+def _find_stop_line(text: str) -> tuple[int, str] | None:
+    """查找最早出现的递进阻断声明及其行号（剥离加粗/斜体标记）。"""
+    return _find_stop_line_in_lines(_active_lines(text))
 
-    说明性表格（如论证深度一览）中提及的要件名并不等于该要件已展开论证，
-    若不过滤会把「表格里提了一句」误判为「已覆盖」。
+
+def _section_heading_checks(system: dict, section_headings: list[str]) -> set[tuple[int, str]]:
+    """返回某节内通过标题命中的必检环节集合 {(stage_idx, check_label)}。"""
+    hits: set[tuple[int, str]] = set()
+    for s_idx, stage in enumerate(ordered_stages(system)):
+        for chk in stage.get("checks") or []:
+            if not chk.get("required"):
+                continue
+            for alias in _aliases(chk):
+                if any(alias in h for h in section_headings):
+                    hits.add((s_idx, chk["label"]))
+                    break
+    return hits
+
+
+def _split_fact_units(
+    system: dict,
+    active_lines: list[tuple[int, str]],
+) -> list[tuple[str, list[tuple[int, str]]]] | None:
+    """识别报告中的多个独立事实单元，确保阻断声明仅在所属单元内生效。
+
+    判定原则（自顶向下扫描标题级别 L）：
+    1. 同级兄弟节中，若存在至少 2 个独立单元标题（如「# 事实单元一」「# 事实单元二」，
+       不含「## 三、事实单元二：构成要件该当性」这类分阶层标题），则按独立单元拆分；
+    2. 或若至少 2 个同级兄弟节的标题命中了同一个必检环节（如两节各自含「## 客观构成要件」），
+       说明各节各自构成一次完整检验，亦按独立单元拆分。
+    未满足上述条件时返回 None，维持单单元整体校验，避免误拆单案分阶层报告。
     """
-    return "\n".join(
-        line for line in text.splitlines() if not line.lstrip().startswith("|")
-    )
+    headings = _headings_from_lines(active_lines)
+    if len(headings) < 2:
+        return None
+    line_pos = {lineno: idx for idx, (lineno, _) in enumerate(active_lines)}
+
+    for level in sorted({lvl for _, lvl, _ in headings}):
+        anchors = [h for h in headings if h[1] == level]
+        if len(anchors) < 2:
+            continue
+        sections: list[tuple[str, list[tuple[int, str]], list[str]]] = []
+        for lineno, _, title in anchors:
+            start_idx = line_pos[lineno]
+            end_lineno = next(
+                (h_ln for h_ln, h_lvl, _ in headings if h_ln > lineno and h_lvl <= level),
+                None,
+            )
+            end_idx = line_pos[end_lineno] if end_lineno is not None else len(active_lines)
+            sec_lines = active_lines[start_idx:end_idx]
+            sec_headings = [t for _, _, t in _headings_from_lines(sec_lines)]
+            sections.append((title, sec_lines, sec_headings))
+
+        standalone = [(title, sec_lines) for title, sec_lines, _ in sections if _STANDALONE_UNIT_RE.fullmatch(title)]
+        if len(standalone) >= 2:
+            return standalone
+
+        stage_labels = [st["label"] for st in ordered_stages(system) if st.get("label")]
+        candidate_sections = [
+            (title, sec_lines, sec_headings[1:])
+            for title, sec_lines, sec_headings in sections
+            if not any(lbl in title for lbl in stage_labels)
+        ]
+        if len(candidate_sections) < 2:
+            continue
+        check_owners: dict[tuple[int, str], int] = {}
+        sec_hits = [_section_heading_checks(system, child_headings) for _, _, child_headings in candidate_sections]
+        for hits in sec_hits:
+            for key in hits:
+                check_owners[key] = check_owners.get(key, 0) + 1
+        if any(count >= 2 for count in check_owners.values()):
+            return [
+                (title, sec_lines)
+                for (title, sec_lines, _), hits in zip(candidate_sections, sec_hits)
+                if hits
+            ]
+
+    return None
 
 
-def check_report(system: dict, text: str) -> dict:
-    """比对报告正文与检视程式，输出命中、缺失、阶层顺序与递进阻断信息。
-
-    返回 dict 保留既有键（found / missing / coverage / complete），
-    并新增 details / order_issues / stopped_at / cited_laws。
-    """
-    headings = _headings_with_lines(text)
-    raw_lines = text.splitlines()
+def _check_single_scope(
+    system: dict,
+    active_lines: list[tuple[int, str]],
+    raw_lines: list[str],
+    unit_name: str | None = None,
+) -> dict:
+    """在单个事实单元（或整篇单单元报告）范围内执行必检环节、阻断、顺序与深度校验。"""
+    headings = [(ln, title) for ln, _, title in _headings_from_lines(active_lines)]
     active_body_lines = [
         (lineno, line)
-        for lineno, line in _active_lines(text)
+        for lineno, line in active_lines
         if not line.lstrip().startswith("|")
     ]
-    stop_info = _find_stop_line(text)
+    stop_info = _find_stop_line_in_lines(active_lines)
+    scope_end_line = active_lines[-1][0] + 1 if active_lines else len(raw_lines) + 1
 
     details: list[dict] = []
     stage_first_line: list[tuple[int, str, int]] = []
@@ -236,18 +317,19 @@ def check_report(system: dict, text: str) -> dict:
                     stage_min_line = hit["line"]
             if hit is None:
                 hit = {"status": STATUS_MISSING, "matched_via": None, "line": None}
-            details.append(
-                {
-                    "stage_idx": s_idx,
-                    "stage": stage["label"],
-                    "check": chk["label"],
-                    **hit,
-                }
-            )
+            row = {
+                "stage_idx": s_idx,
+                "stage": stage["label"],
+                "check": chk["label"],
+                **hit,
+            }
+            if unit_name is not None:
+                row["unit"] = unit_name
+            details.append(row)
         if stage_min_line is not None:
             stage_first_line.append((s_idx, stage["label"], stage_min_line))
 
-    # 1. 递进阻断豁免：若前阶出现阻断声明，且阻断前已有环节命中，则后续未命中的环节标为「已阻断」
+    # 1. 递进阻断豁免：若前阶出现阻断声明，且阻断前已有环节命中，则本单元后续未命中的环节标为「已阻断」
     stopped_at: str | None = None
     if stop_info is not None:
         stop_line, stop_kw = stop_info
@@ -279,7 +361,7 @@ def check_report(system: dict, text: str) -> dict:
                 f"「{label_b}」（第 {line_b} 行）出现在前置阶层「{label_a}」（第 {line_a} 行）之前，疑似阶层顺序倒置"
             )
 
-    # 3. 论证深度比例分析（使用互斥区间：截止到下一标题或下一个命中项行号，避免同节双计）
+    # 3. 论证深度比例分析（使用互斥区间：截止到本单元内下一标题、下一命中项或单元末尾）
     boundary_lines = sorted(
         {ln for ln, _ in headings}
         | {d["line"] for d in details if d["status"] in (STATUS_HEADING, STATUS_BODY) and d.get("line")}
@@ -290,26 +372,26 @@ def check_report(system: dict, text: str) -> dict:
         if d["status"] not in (STATUS_HEADING, STATUS_BODY) or not d.get("line"):
             continue
         start_ln = d["line"]
-        next_b = next((bl for bl in boundary_lines if bl > start_ln), len(raw_lines) + 1)
+        next_b = next((bl for bl in boundary_lines if bl > start_ln), scope_end_line)
         seg_lines = [
             ln_txt.strip()
             for ln_txt in raw_lines[start_ln : next_b - 1]
             if ln_txt.strip() and not ln_txt.lstrip().startswith("|")
         ]
-        # 若本身是正文命中，计入该行本身
         if d["status"] == STATUS_BODY and start_ln - 1 < len(raw_lines):
             seg_lines.insert(0, raw_lines[start_ln - 1].strip())
         char_count = sum(len(re.sub(r"\s+", "", s)) for s in seg_lines)
         tier = "核心详论" if char_count >= 240 else ("标准涵摄" if char_count >= 60 else "简略带过")
-        depth_profile.append(
-            {
-                "stage": d["stage"],
-                "check": d["check"],
-                "status": d["status"],
-                "chars": char_count,
-                "tier": tier,
-            }
-        )
+        dp = {
+            "stage": d["stage"],
+            "check": d["check"],
+            "status": d["status"],
+            "chars": char_count,
+            "tier": tier,
+        }
+        if unit_name is not None:
+            dp["unit"] = unit_name
+        depth_profile.append(dp)
         if d["status"] == STATUS_HEADING and not char_count:
             depth_warnings.append(f"「{d['stage']} / {d['check']}」只有标题，未见紧随标题的论证正文")
         if d["status"] == STATUS_BODY and char_count < 30:
@@ -329,10 +411,7 @@ def check_report(system: dict, text: str) -> dict:
     ]
     active_total = sum(1 for d in details if d["status"] != STATUS_STOPPED)
     coverage = (len(found) / active_total * 100) if active_total else 100.0
-    cited_laws = _extract_cited_laws(text)
     return {
-        "system": system["system"],
-        "label": system["label"],
         "found": found,
         "missing": missing,
         "details": details,
@@ -341,10 +420,86 @@ def check_report(system: dict, text: str) -> dict:
         "complete": not missing,
         "order_issues": order_issues,
         "stopped_at": stopped_at,
-        "cited_laws": cited_laws,
-        "law_verification": _verify_cited_laws(cited_laws),
         "depth_profile": depth_profile,
         "depth_warnings": depth_warnings,
+    }
+
+
+def _matchable(text: str) -> str:
+    """排除 Markdown 表格行后再做匹配。
+
+    说明性表格（如论证深度一览）中提及的要件名并不等于该要件已展开论证，
+    若不过滤会把「表格里提了一句」误判为「已覆盖」。
+    """
+    return "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith("|")
+    )
+
+
+def check_report(system: dict, text: str) -> dict:
+    """比对报告正文与检视程式，输出命中、缺失、阶层顺序与递进阻断信息。
+
+    若报告包含多个独立事实单元，则分别校验各单元，阻断声明仅在所属单元内生效，
+    避免某一单元的阻断声明掩盖其他单元的缺失环节。
+
+    返回 dict 保留既有键（found / missing / coverage / complete），
+    并包含 details / order_issues / stopped_at / cited_laws（多单元时另附 units）。
+    """
+    raw_lines = text.splitlines()
+    active_lines = _active_lines(text)
+    cited_laws = _extract_cited_laws(text)
+    law_verification = _verify_cited_laws(cited_laws)
+
+    units_split = _split_fact_units(system, active_lines)
+    if units_split is None:
+        single = _check_single_scope(system, active_lines, raw_lines)
+        return {
+            "system": system["system"],
+            "label": system["label"],
+            **single,
+            "cited_laws": cited_laws,
+            "law_verification": law_verification,
+        }
+
+    unit_results: list[dict] = []
+    all_details: list[dict] = []
+    all_found: list[str] = []
+    all_missing: list[str] = []
+    all_order_issues: list[str] = []
+    all_depth_profile: list[dict] = []
+    all_depth_warnings: list[str] = []
+    stopped_notes: list[str] = []
+
+    for unit_title, unit_lines in units_split:
+        u_res = _check_single_scope(system, unit_lines, raw_lines, unit_name=unit_title)
+        unit_results.append({"unit": unit_title, **u_res})
+        all_details.extend(u_res["details"])
+        all_found.extend(f"{unit_title} / {item}" for item in u_res["found"])
+        all_missing.extend(f"{unit_title} / {item}" for item in u_res["missing"])
+        all_order_issues.extend(f"[{unit_title}] {issue}" for issue in u_res["order_issues"])
+        all_depth_profile.extend(u_res["depth_profile"])
+        all_depth_warnings.extend(f"[{unit_title}] {warn}" for warn in u_res["depth_warnings"])
+        if u_res["stopped_at"]:
+            stopped_notes.append(f"{unit_title}：{u_res['stopped_at']}")
+
+    active_total = sum(1 for d in all_details if d["status"] != STATUS_STOPPED)
+    coverage = (len(all_found) / active_total * 100) if active_total else 100.0
+    return {
+        "system": system["system"],
+        "label": system["label"],
+        "found": all_found,
+        "missing": all_missing,
+        "details": all_details,
+        "total_required": len(all_details),
+        "coverage": round(coverage, 1),
+        "complete": not all_missing,
+        "order_issues": all_order_issues,
+        "stopped_at": "；".join(stopped_notes) if stopped_notes else None,
+        "cited_laws": cited_laws,
+        "law_verification": law_verification,
+        "depth_profile": all_depth_profile,
+        "depth_warnings": all_depth_warnings,
+        "units": unit_results,
     }
 
 
