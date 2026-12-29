@@ -68,7 +68,7 @@ python -m gutachten_cn check --system three-tier --file 报告.md --format md --
 python -m gutachten_cn mcp
 ```
 
-`check` 覆盖五项结构校验能力：**三级证据命中**（标题 / 正文 / 缺失，自动还原 Word `Heading 1-6` 样式并过滤表格行）、**阶层顺序倒置预警**（如先写有责性再写构成要件）、**递进阻断豁免**（前阶明确声明不成立后自动将后续环节标记为「已阻断」而非误报缺失）、**论证深度比例分析**（统计各命中环节字数分布，落实「肥瘦相间」比例原则）与**引用法条自动抽取**。同义表述收入各程式 YAML 的 `aliases` 字段，新增同义词不用改代码。
+`check` 覆盖六项结构与文风校验能力：**三级证据命中**（标题 / 正文 / 缺失，自动还原 Word `Heading 1-6` 样式并过滤表格行）、**阶层顺序倒置预警**（如先写有责性再写构成要件）、**多事实单元阻断隔离**（递进阻断声明仅在所属事实单元内生效，不掩盖其他单元缺项）、**论证深度比例分析**（统计各命中环节字数分布，落实「肥瘦相间」比例原则）、**引用法条自动抽取与核验**，以及非阻断的**假性论证词与预设结论提醒**（配合 [`references/gutachten-style-check.md`](references/gutachten-style-check.md) 供人工／LLM 深度复核）。同义表述收入各程式 YAML 的 `aliases` 字段，新增同义词不用改代码。
 
 ### MCP Server 接入（Claude Desktop / Cursor / Windsurf / Codex）
 
@@ -211,7 +211,7 @@ print(check_report(system, open("报告.md", encoding="utf-8").read())["missing"
 - 行政行为合法性审查：《行政诉讼法》第 70 条列举的撤销情形。
 - 涵摄方法：总起句（设问）→ 定义 → 归入 → 结论。
 
-主分支测试共 86 项（含统一 106 条法条自动核验、代码块过滤、加粗阻断声明与互斥区间深度诊断），其中六项以本仓库收录的公开案例范文作回归基准（每篇范文须覆盖对应体系的全部必检环节）；每次 push 与 PR 会由 [GitHub Actions](https://github.com/liujunchao-nju/gutachten-cn/actions/workflows/tests.yml) 在 Python 3.10 / 3.11 / 3.12 / 3.13 上自动复跑。
+主分支测试共 95 项（含多事实单元阻断隔离、文风与论证提醒、统一 106 条法条自动核验、代码块过滤、加粗阻断声明与互斥区间深度诊断），其中六项以本仓库收录的公开案例范文作回归基准（每篇范文须覆盖对应体系的全部必检环节）；每次 push 与 PR 会由 [GitHub Actions](https://github.com/liujunchao-nju/gutachten-cn/actions/workflows/tests.yml) 在 Python 3.10 / 3.11 / 3.12 / 3.13 上自动复跑。
 
 ## 范文
 
@@ -267,6 +267,10 @@ print(check_report(system, open("报告.md", encoding="utf-8").read())["missing"
 - 相关项目：[cn-legal-citation](https://github.com/liujunchao-nju/cn-legal-citation)（《法学引注手册》引注生成）、[contract-review-checklist](https://github.com/liujunchao-nju/contract-review-checklist)（合同审查清单）、[legal-writing-samples](https://github.com/liujunchao-nju/legal-writing-samples)（法律文书范文库）
 
 欢迎通过 Issue 或 Pull Request 贡献检视程式、同义词与范文。
+
+## 致谢
+
+- 鉴定式文风与逻辑自检清单（[`references/gutachten-style-check.md`](references/gutachten-style-check.md)）及非阻断假性论证／预设结论提醒灵感来自 [`Eisengallus/recht-skills`](https://github.com/Eisengallus/recht-skills)（MIT License）。
 
 ## English
 

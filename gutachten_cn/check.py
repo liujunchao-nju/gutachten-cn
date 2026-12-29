@@ -57,6 +57,23 @@ _STANDALONE_UNIT_RE = re.compile(
 )
 _LAW_CITE_RE = re.compile(r"《([^》]{2,40})》\s*第([零一二三四五六七八九十百千]+|\d+)条")
 
+# Pseudo-justification fillers and premature result anticipation markers (non-blocking style reminders,
+# adapted from Eisengallus/recht-skills under MIT License).
+_PSEUDO_JUSTIFICATION_TERMS = (
+    "显而易见",
+    "毋庸置疑",
+    "毫无疑问",
+    "不言而喻",
+    "不言自明",
+    "无需赘述",
+    "显然成立",
+    "显系",
+)
+_PSEUDO_JUSTIFICATION_RE = re.compile("|".join(_PSEUDO_JUSTIFICATION_TERMS))
+_PREMATURE_CONCLUSION_RE = re.compile(
+    r"(?:鉴于|既然).{0,24}(?:已构成|已成立|不构成犯罪|请求权不成立).{0,12}(?:故|因此|遂|应|需|须).{0,6}(?:检视|检验|分析|审查)"
+)
+
 _CN_DIGITS = {"零": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
 _CN_UNITS = {"十": 10, "百": 100, "千": 1000}
 
@@ -176,6 +193,26 @@ def _extract_cited_laws(text: str) -> list[str]:
         if item not in seen:
             seen.append(item)
     return seen
+
+
+def _find_style_warnings(active_lines: list[tuple[int, str]]) -> list[str]:
+    """检测常见假性论证修饰语与设问预设结论（非阻断提醒，不影响 complete）。"""
+    warnings: list[str] = []
+    for lineno, line in active_lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or stripped.startswith("|") or stripped.startswith(">"):
+            continue
+        cleaned = _EMPHASIS_STRIP_RE.sub("", stripped)
+        m_pseudo = _PSEUDO_JUSTIFICATION_RE.search(cleaned)
+        if m_pseudo:
+            warnings.append(
+                f"第 {lineno} 行出现「{m_pseudo.group(0)}」：疑似用结论性修饰语替代具体涵摄论证，建议复核（可参考 references/gutachten-style-check.md）"
+            )
+        if _PREMATURE_CONCLUSION_RE.search(cleaned):
+            warnings.append(
+                f"第 {lineno} 行疑似在设问/检视前预设结论：鉴定式设问宜保持结果开放"
+            )
+    return warnings
 
 
 def _find_stop_line_in_lines(active_lines: list[tuple[int, str]]) -> tuple[int, str] | None:
@@ -449,6 +486,7 @@ def check_report(system: dict, text: str) -> dict:
     active_lines = _active_lines(text)
     cited_laws = _extract_cited_laws(text)
     law_verification = _verify_cited_laws(cited_laws)
+    style_warnings = _find_style_warnings(active_lines)
 
     units_split = _split_fact_units(system, active_lines)
     if units_split is None:
@@ -459,6 +497,7 @@ def check_report(system: dict, text: str) -> dict:
             **single,
             "cited_laws": cited_laws,
             "law_verification": law_verification,
+            "style_warnings": style_warnings,
         }
 
     unit_results: list[dict] = []
@@ -499,6 +538,7 @@ def check_report(system: dict, text: str) -> dict:
         "law_verification": law_verification,
         "depth_profile": all_depth_profile,
         "depth_warnings": all_depth_warnings,
+        "style_warnings": style_warnings,
         "units": unit_results,
     }
 
@@ -570,6 +610,12 @@ def format_result_md(result: dict) -> str:
         for warn in result["depth_warnings"]:
             lines.append(f"- {warn}")
         lines.append("")
+    if result.get("style_warnings"):
+        lines.append("**文风与论证提醒（非阻断）**：")
+        lines.append("")
+        for warn in result["style_warnings"]:
+            lines.append(f"- {warn}")
+        lines.append("")
     if result["missing"]:
         lines.append("**缺失环节**：")
         lines.append("")
@@ -627,6 +673,8 @@ def format_result_html(result: dict) -> str:
         alerts.append(f'<div class="alert miss">阶层倒置预警：{html.escape(issue)}</div>')
     for warn in result.get("depth_warnings") or []:
         alerts.append(f'<div class="alert warn">论证深度提醒：{html.escape(warn)}</div>')
+    for warn in result.get("style_warnings") or []:
+        alerts.append(f'<div class="alert warn">文风与论证提醒：{html.escape(warn)}</div>')
 
     laws_html = (
         "".join(f'<span class="law-tag">{html.escape(law)}</span>' for law in result.get("cited_laws") or [])

@@ -113,6 +113,8 @@ check：校验必检环节覆盖率，缺失项逐项补写
 gutachten-cn/
 ├── SKILL.md                     # 本文件
 ├── README.md                    # 项目主页
+├── references/
+│   └── gutachten-style-check.md # 鉴定式文风与逻辑自检清单（改编自 Eisengallus/recht-skills，MIT）
 ├── gutachten_cn/
 │   ├── schemas/                 # 全部 20 套检视程式（YAML 源 + 内置 bundle.json）
 │   │   ├── bundle.json          # 零依赖运行时数据（20 套体系 + 106+ 条统一核验法条）
@@ -130,8 +132,7 @@ gutachten-cn/
 └── tests/                       # 测试（范文覆盖率锚定与回归测试）
 ```
 
-## 八、配套 skill
+## 八、配套 skill 与论证自检
 
-写作全流程（案情解析 → 罪名发现 → 预选确认 → 大纲确认 → 并行写作 →
-三维核验 → Word 输出）由配套工作流 `gutachten-criminal-case` 负责；
-本 skill 提供其中的检视程式数据层与校验能力。两者是引擎与工作流的关系。
+- **论证内容复核**：运行 `check` 完成确定性结构核查后，建议按 [`references/gutachten-style-check.md`](references/gutachten-style-check.md) 逐项复核设问开放性、定义抽象性、涵摄衔接、假性论证词与常见逻辑谬误（改编自 [`Eisengallus/recht-skills`](https://github.com/Eisengallus/recht-skills)，MIT 许可）。
+- **写作全流程**：案情解析 → 罪名发现 → 预选确认 → 大纲确认 → 并行写作 → 三维核验 → Word 输出由配套工作流 `gutachten-criminal-case` 负责；本 skill 提供其中的检视程式数据层与校验能力。两者是引擎与工作流的关系。
